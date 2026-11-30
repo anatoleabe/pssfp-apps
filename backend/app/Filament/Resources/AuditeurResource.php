@@ -24,6 +24,7 @@ use App\Services\Acma\ArchivesAcma;
 use App\Services\DocumentsAuditeurs\ParametresLettres;
 use App\Services\Lmd\PermissionsLmd;
 use App\Services\Scolarite\AccesEcampus;
+use App\Services\Scolarite\AnneeEnCours;
 use App\Services\Scolarite\LibelleSituation;
 use App\Support\BelongsToModule;
 use Filament\Actions\MountableAction;
@@ -70,6 +71,9 @@ class AuditeurResource extends Resource
 
     public static function table(Table $table): Table
     {
+        // Lue une fois (réglage en cache), pas à chaque ligne.
+        $anneeEnCours = AnneeEnCours::annee();
+
         return $table
             ->defaultSort('id', 'desc')
             ->columns([
@@ -79,7 +83,9 @@ class AuditeurResource extends Resource
                     ->getStateUsing(fn (Auditeur $record): string => trim(mb_strtoupper((string) $record->candidature?->nom).' '.$record->candidature?->prenom)),
                 Tables\Columns\TextColumn::make('candidature.campagne.promotion_numero')->label('Promotion')
                     ->formatStateUsing(fn ($state): string => $state === null ? '—' : $state.'e'),
-                Tables\Columns\TextColumn::make('inscriptionCourante.niveau')->label('Niveau')->placeholder('—'),
+                Tables\Columns\TextColumn::make('inscriptionCourante.niveau')->label('Niveau')->placeholder('—')
+                    // Dernière inscription : son année est rappelée quand ce n'est pas l'année en cours (30/11/2026).
+                    ->description(fn (Auditeur $record): ?string => ($a = $record->inscriptionCourante?->annee_academique) !== null && $a !== $anneeEnCours ? $a : null),
                 Tables\Columns\TextColumn::make('verse')->label('Versé')->alignEnd()
                     ->getStateUsing(fn (Auditeur $record): ?string => ($s = $record->inscriptionCourante?->situation()) === null ? null : LibelleSituation::fcfa($s->verse))
                     // Versements à confirmer par la scolarité (15/11/2026) : ils ne comptent pas encore pour la situation.
@@ -108,7 +114,7 @@ class AuditeurResource extends Resource
                     ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null) ? $query
                         : $query->whereHas('candidature', fn (Builder $c) => $c->where('campagne_id', $data['value']))),
                 Tables\Filters\SelectFilter::make('statut')->label('Statut')->options(Auditeur::STATUTS),
-                Tables\Filters\SelectFilter::make('niveau')->label('Niveau')->options(BaremeScolarite::NIVEAUX)
+                Tables\Filters\SelectFilter::make('niveau')->label('Niveau (dernière inscription)')->options(BaremeScolarite::NIVEAUX)
                     ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null) ? $query
                         : $query->whereHas('inscriptionCourante', fn (Builder $i) => $i->where('niveau', $data['value']))),
                 Tables\Filters\SelectFilter::make('situation')->label('Situation')
@@ -138,7 +144,7 @@ class AuditeurResource extends Resource
                 AuditeurResource\EtiquettesActions::filtre(),
             ])
             ->actions([
-                Tables\Actions\ViewAction::make()->label('Fiche'),
+                AuditeurResource\MenuLigne::actions(),
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
