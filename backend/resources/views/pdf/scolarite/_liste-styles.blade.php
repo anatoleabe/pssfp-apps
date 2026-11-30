@@ -1,8 +1,10 @@
 {{-- Styles communs aux listes PDF des auditeurs (ListesAuditeurs). --}}
 <style>
+  @unless ($apercu ?? false)
   @font-face { font-family: 'Source Sans 3'; font-weight: 400; src: url("file://{{ resource_path('fonts/pdf/SourceSans3-Regular.ttf') }}") format('truetype'); }
   @font-face { font-family: 'Source Sans 3'; font-weight: 700; src: url("file://{{ resource_path('fonts/pdf/SourceSans3-Bold.ttf') }}") format('truetype'); }
   @font-face { font-family: 'Source Serif 4'; font-weight: 700; src: url("file://{{ resource_path('fonts/pdf/SourceSerif4-Bold.ttf') }}") format('truetype'); }
+  @endunless
   @page { margin: 10mm 12mm 16mm; }
   body { font-family: 'Source Sans 3', DejaVu Sans, sans-serif; font-size: 8.5pt; color: #3C3C3C; margin: 0; }
   footer { position: fixed; bottom: -10mm; left: 0; right: 0; border-top: 0.5pt solid #B8913F; padding: 1.5mm 30mm 0 0; font-size: 7pt; color: #5F5F5F; }

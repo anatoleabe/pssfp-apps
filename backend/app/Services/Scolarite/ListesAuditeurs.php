@@ -65,9 +65,10 @@ final class ListesAuditeurs
         return $pdf;
     }
 
+    /** HTML de l'aperçu à l'écran : sans les polices du PDF (chemins du serveur). */
     public function html(string $liste, CriteresListe $criteres): string
     {
-        return $this->rendre($liste, $criteres, $this->tableau($criteres));
+        return $this->rendre($liste, $criteres, $this->tableau($criteres), apercu: true);
     }
 
     public function nomFichier(string $liste, CriteresListe $criteres): string
@@ -134,7 +135,8 @@ final class ListesAuditeurs
             ->whereHas('candidature', fn (Builder $q) => $q->where('campagne_id', $c->campagne->id)
                 ->when(! $c->inclureRetires, fn (Builder $r) => $r->whereNull('withdrawn_at'))
                 ->when($c->specialite !== null, fn (Builder $s) => $s->where('specialite', $c->specialite)))
-            ->when($c->niveau !== null, fn (Builder $q) => $q->whereHas('inscriptionCourante', fn (Builder $i) => $i->where('niveau', $c->niveau)))
+            ->when($c->niveau === CriteresListe::NON_INSCRITS, fn (Builder $q) => $q->whereDoesntHave('inscriptions', fn (Builder $i) => $i->where('annee_academique', AnneeEnCours::annee())))
+            ->when($c->niveau !== null && $c->niveau !== CriteresListe::NON_INSCRITS, fn (Builder $q) => $q->whereHas('inscriptionCourante', fn (Builder $i) => $i->where('niveau', $c->niveau)))
             // Même logique que le filtre « Situation » de la liste des auditeurs (scopes d'InscriptionAnnuelle).
             ->when($c->situation !== CriteresListe::TOUTES, fn (Builder $q) => $q->whereHas('inscriptionCourante', fn (Builder $i) => match ($c->situation) {
                 CriteresListe::SOLDE => $i->entierementSoldee(),
@@ -236,7 +238,7 @@ final class ListesAuditeurs
     }
 
     /** @param  array<string, mixed>  $tableau */
-    private function rendre(string $liste, CriteresListe $criteres, array $tableau): string
+    private function rendre(string $liste, CriteresListe $criteres, array $tableau, bool $apercu = false): string
     {
         [$titre, $vue] = self::definition($liste);
 
@@ -246,6 +248,7 @@ final class ListesAuditeurs
             'tableau' => $tableau,
             'edite_le' => CarbonImmutable::now(InscriptionAnnuelle::FUSEAU),
             'logo' => self::logo(),
+            'apercu' => $apercu,
         ])->render();
     }
 
