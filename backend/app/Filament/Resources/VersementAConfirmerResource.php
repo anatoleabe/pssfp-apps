@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources;
 
+use App\Filament\Concerns\BadgeMenuEnCache;
 use App\Filament\Concerns\RestrictedToModule;
 use App\Filament\Navigation\GroupeNavigation;
 use App\Filament\Resources\AuditeurResource\ConfirmationActions;
@@ -27,6 +28,7 @@ use Illuminate\Database\Eloquent\Builder;
 #[BelongsToModule('scolarite')]
 class VersementAConfirmerResource extends Resource
 {
+    use BadgeMenuEnCache;
     use RestrictedToModule;
 
     protected static ?string $model = Versement::class;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Pages\Lmd;
 
+use App\Filament\Concerns\BadgeMenuEnCache;
 use App\Filament\Concerns\ChecksModuleAccess;
 use App\Filament\Navigation\GroupeNavigation;
 use App\Filament\Resources\AuditeurResource\MessagesValidation;
@@ -22,6 +23,7 @@ use Livewire\Attributes\Url;
 #[BelongsToModule('lmd')]
 class ControleGestionPage extends Page
 {
+    use BadgeMenuEnCache;
     use ChecksModuleAccess;
 
     protected static ?string $navigationIcon = 'heroicon-o-presentation-chart-line';

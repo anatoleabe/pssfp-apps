@@ -23,6 +23,7 @@ use Database\Seeders\DepartementsCamerounSeeder;
 use Database\Seeders\PaysSeeder;
 use Database\Seeders\RegionsCamerounSeeder;
 use Database\Seeders\RolePermissionSeeder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -175,4 +176,20 @@ it('annonce le contenu de l\'export avant le téléchargement, onglet et filtres
         ->assertSee('Ni téléphone ni e-mail')
         ->callMountedAction()
         ->assertFileDownloaded('situation-auditeurs-'.now('Africa/Douala')->format('Y-m-d').'.xlsx');
+});
+
+it('ne recompte pas les versements de l\'auditeur pour chaque geste de la fiche', function (): void {
+    // Rapidité (01/12/2026) : les gestes liés à l'accès eCampus passaient par le dossier, qui rechargeait l'auditeur
+    // et recomptait ses versements (22 fois sur une fiche en prod).
+    $this->actingAs(($this->compte)('admin'));
+    $sommes = 0;
+    DB::listen(function ($e) use (&$sommes): void {
+        if (str_starts_with($e->sql, 'select sum("montant") as aggregate from "imputations_versements"')) {
+            $sommes++;
+        }
+    });
+
+    $this->get(AuditeurResource::getUrl('view', ['record' => $this->fiche]))->assertOk();
+
+    expect($sommes)->toBe(0);
 });
