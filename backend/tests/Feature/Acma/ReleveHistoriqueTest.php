@@ -87,7 +87,7 @@ it('délivre un relevé numéroté, scellé, au format officiel, et rend le mêm
     // Même rendu que le relevé officiel, sans grade ni mention (Q12).
     $html = view('pdf.lmd.releve-historique', ['releve' => $donnees['releve'], 'numero' => $document->numero, 'code' => 'X', 'url' => 'u', 'qr' => '', 'edite_le' => now()])->render();
     expect($html)->toContain('Le Chef de la scolarité')->toContain(e('Établi d\'après les archives du logiciel ACMA'))
-        ->toContain('RELEVÉ DE NOTES')->toContain('MASTER EN FINANCES PUBLIQUES')->toContain('Spécialité')
+        ->toContain('RELEVÉ DE NOTES')->toContain('FINANCES PUBLIQUES')->toContain('Option')
         ->toContain('Il n\'est délivré qu\'un seul exemplaire');
 
     $this->getJson('/v1/documents/verification/'.$document->code_verification)->assertOk()
@@ -240,7 +240,8 @@ it('calcule grades, moyenne pondérée et mention selon la grille nationale, et 
     expect($releve['totaux']['mgp'])->toBe(round($mgp, 2))
         ->and($releve['totaux']['mention'])->toBe(RegleEvaluation::gradeNational(13.5)['appreciation'])
         ->and($releve['identite']['niveau'])->toBe('1')
-        ->and($releve['identite']['specialite'])->toBe('TC')
+        ->and($releve['identite']['specialite'])->toBe('Finances publiques')
+        ->and($releve['identite']['option'])->toBe('TC')
         ->and(RegleEvaluation::gradeNational(12.0)['grade'])->toBe('B-')
         ->and(RegleEvaluation::gradeNational(16.45)['grade'])->toBe('A');
 });

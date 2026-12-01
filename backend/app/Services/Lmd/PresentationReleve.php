@@ -63,18 +63,19 @@ final class PresentationReleve
     }
 
     /** @return array<string, ?string> */
-    public static function identite(string $nom, ?string $naissance, ?string $lieu, ?string $nationalite, ?string $matricule, string $niveau, ?string $specialite): array
+    public static function identite(string $nom, ?string $naissance, ?string $lieu, ?string $nationalite, ?string $matricule, string $niveau, ?string $option): array
     {
         return [
             'nom' => $nom, 'naissance' => $naissance, 'lieu' => filled($lieu) ? $lieu : null,
             'nationalite' => filled($nationalite) ? mb_strtoupper((string) $nationalite) : null, 'matricule' => $matricule,
             'niveau' => $niveau === 'M1' ? '1' : ($niveau === 'M2' ? '2' : $niveau),
-            'filiere' => (string) config('formation.filiere'), 'specialite' => $specialite,
+            // Nomenclature des attestations de la FSEG : « Spécialité » = Finances publiques, « Option » = le parcours.
+            'specialite' => (string) config('formation.specialite'), 'option' => $option,
         ];
     }
 
-    /** Libellé de la spécialité d'un parcours de la plateforme (code ACMA ou plateforme : TC, ACFP, FFCP…). */
-    public static function specialite(?string $code, string $niveau): ?string
+    /** Libellé de l'option (parcours) d'après son code, ACMA ou plateforme : TC, ACFP, FFCP… */
+    public static function option(?string $code, string $niveau): ?string
     {
         if ($code === null || $code === '') {
             return null;

@@ -175,7 +175,7 @@ final class DocumentsHistoriques
             'releve' => [
                 'titre' => 'Relevé de notes', 'annee' => (string) $inscription->annee,
                 'identite' => PresentationReleve::identite(mb_strtoupper((string) $dossier->nom_complet), $neLe, $lieu, $dossier->nationalite,
-                    $dossier->matricule, (string) $inscription->niveau, PresentationReleve::specialite($inscription->parcours, (string) $inscription->niveau)),
+                    $dossier->matricule, (string) $inscription->niveau, PresentationReleve::option($inscription->parcours, (string) $inscription->niveau)),
                 'ues' => array_map(fn (array $u): array => [
                     'code' => $u['code'], 'intitule' => $u['intitule'], 'intitule_en' => $u['intitule_en'], 'credits' => $u['credits'],
                     'note' => $u['note'], 'grade' => $u['note'] === null ? null : (RegleEvaluation::gradeNational($u['note'])['grade'] ?? null),

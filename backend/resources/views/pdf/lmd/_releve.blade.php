@@ -38,11 +38,11 @@
     <td class="k">Nationalité / <em>Nationality</em></td><td class="v">{{ $id['nationalite'] ?? 'non disponible' }}</td>
   </tr>
   <tr>
-    <td class="k">Filière / <em>Serie</em></td><td class="v">{{ mb_strtoupper($id['filiere']) }}</td>
+    <td class="k">Spécialité / <em>Discipline</em></td><td class="v">{{ mb_strtoupper($id['specialite']) }}</td>
     <td class="k">Niveau / <em>Level</em></td><td class="v">{{ $id['niveau'] }}</td>
   </tr>
-  @if ($id['specialite'])
-    <tr><td class="k">Spécialité</td><td class="v" colspan="3">{{ $id['specialite'] }}</td></tr>
+  @if ($id['option'])
+    <tr><td class="k">Option</td><td class="v" colspan="3">{{ $id['option'] }}</td></tr>
   @endif
 </table>
 
