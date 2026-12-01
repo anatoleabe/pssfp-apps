@@ -69,6 +69,11 @@ class ViewAuditeur extends ViewRecord
         }
     }
 
+    public function booted(): void
+    {
+        $this->relierDossier();
+    }
+
     /**
      * Arrivée depuis le menu d'une ligne de la liste (`?action=…`) : un geste indisponible pour cet auditeur
      * (état du dossier, droits) est signalé au lieu de ne rien ouvrir.
@@ -76,6 +81,7 @@ class ViewAuditeur extends ViewRecord
     public function mount(int|string $record): void
     {
         parent::mount($record);
+        $this->relierDossier();
 
         if (! is_string($this->defaultAction) || $this->defaultAction === '') {
             return;
@@ -93,6 +99,19 @@ class ViewAuditeur extends ViewRecord
             // Comme Filament : des tableaux vides, pas null (sinon « null » reste dans l'adresse).
             $this->defaultAction = [];
             $this->defaultActionArguments = [];
+        }
+    }
+
+    /**
+     * Le dossier lit l'auditeur de la fiche (01/12/2026) : sans cela, chaque geste lié à l'accès eCampus rechargeait
+     * l'auditeur par son dossier et recomptait ses versements (22 fois par fiche en prod). Rien n'est préchargé ici :
+     * pendant un geste, la situation relue après un versement doit rester celle de la base.
+     */
+    private function relierDossier(): void
+    {
+        $auditeur = $this->getRecord();
+        if ($auditeur instanceof Auditeur) {
+            $auditeur->candidature?->setRelation('auditeur', $auditeur);
         }
     }
 

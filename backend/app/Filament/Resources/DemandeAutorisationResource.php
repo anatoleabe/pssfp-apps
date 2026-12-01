@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources;
 
+use App\Filament\Concerns\BadgeMenuEnCache;
 use App\Filament\Concerns\ChecksModuleAccess;
 use App\Filament\Resources\DemandeAutorisationResource\Pages;
 use App\Models\DecisionDemande;
@@ -31,6 +32,7 @@ use Illuminate\Database\Eloquent\Model;
 #[BelongsToModule(ModuleAccess::CORE)]
 class DemandeAutorisationResource extends Resource
 {
+    use BadgeMenuEnCache;
     use ChecksModuleAccess;
 
     protected static ?string $model = DemandeAutorisation::class;
