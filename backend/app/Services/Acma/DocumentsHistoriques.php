@@ -46,6 +46,15 @@ final class DocumentsHistoriques
         return null;
     }
 
+    /**
+     * Verrou de la délivrance et des compléments d'un dossier, pour la transaction en cours (toujours ouverte par
+     * l'appelant) : un complément et une délivrance du même dossier ne se croisent jamais.
+     */
+    public static function verrouillerDossier(int $dossierId): void
+    {
+        DB::select('SELECT pg_advisory_xact_lock(?)', [crc32('releve_historique_dossier_'.$dossierId)]);
+    }
+
     /** Relevé en vigueur de cette inscription, s'il existe. */
     public static function releve(AcmaInscription $inscription): ?DocumentDelivre
     {
@@ -66,9 +75,13 @@ final class DocumentsHistoriques
         }
 
         return DB::transaction(function () use ($inscription, $auteur): DocumentDelivre {
-            DB::select('SELECT pg_advisory_xact_lock(?)', [crc32('releve_historique_'.$inscription->id)]);
+            self::verrouillerDossier((int) $inscription->dossier_id);
             $existant = self::releve($inscription);
             if ($existant !== null) {
+                // Comme le relevé officiel : un relevé déjà délivré n'est rendu qu'aux mêmes conditions (en règle, présent).
+                $this->verifierPresence($inscription);
+                $this->enRegle($inscription->dossier()->with('auditeur')->firstOrFail());
+
                 return $existant;
             }
             $donnees = $this->verifier($inscription);
@@ -117,9 +130,7 @@ final class DocumentsHistoriques
         if ($gel === null) {
             throw new InvalidArgumentException('L\'archive ACMA n\'est pas encore gelée : les relevés se délivrent après la reprise finale.');
         }
-        if ($inscription->retire_de_la_source_at !== null) {
-            throw new InvalidArgumentException('Cette inscription a disparu du dernier export d\'ACMA.');
-        }
+        $this->verifierPresence($inscription);
         $dossier = $inscription->dossier()->with(['complements.auteur:id,name', 'auditeur'])->firstOrFail();
         $resultats = $inscription->resultats()->whereNull('retire_de_la_source_at')->with('unite')->get();
         if ($resultats->isEmpty()) {
@@ -148,6 +159,14 @@ final class DocumentsHistoriques
             'source_decision' => self::sourceDecision($inscription, $dossier->complements),
             'reprise_le' => CarbonImmutable::parse($gel->fin_at ?? $gel->gelee_at)->timezone('Africa/Douala')->format('d/m/Y'),
         ];
+    }
+
+    /** L'inscription et son dossier figurent toujours dans l'archive (pas disparus du dernier export). */
+    private function verifierPresence(AcmaInscription $inscription): void
+    {
+        if ($inscription->retire_de_la_source_at !== null || $inscription->dossier()->whereNull('retire_de_la_source_at')->doesntExist()) {
+            throw new InvalidArgumentException('Cette inscription a disparu du dernier export d\'ACMA.');
+        }
     }
 
     /** Date et lieu de naissance sûrs : complément, sinon date complète d'ACMA ni « vers » ni « à vérifier ». */

@@ -322,6 +322,8 @@ final class ArchivesAcma
     private function ajouter(AcmaDossier $dossier, ?AcmaInscription $inscription, ?AcmaResultatUe $resultat, string $champ, string $valeur, string $reference, string $motif, User $auteur, bool $journaliser = true): AcmaComplement
     {
         [$reference, $motif] = self::piece($reference, $motif);
+        // Même verrou que la délivrance d'un relevé du dossier : un relevé ne se scelle jamais sur des données périmées.
+        DocumentsHistoriques::verrouillerDossier($dossier->id);
         self::refuserSiReleveDelivre($dossier, $inscription ?? $resultat?->inscription);
         $complement = AcmaComplement::query()->create([
             'dossier_id' => $dossier->id, 'inscription_id' => $inscription?->id, 'resultat_id' => $resultat?->id,

@@ -40,7 +40,7 @@ final class NotesAcmaAuditeur extends Component
     {
         abort_unless((bool) auth()->user()?->can(DocumentsHistoriques::PERMISSION), 403);
         $cible = AcmaInscription::query()->where('uuid', $inscription)
-            ->whereHas('dossier', fn ($d) => $d->where('auditeur_id', $this->auditeur->id))->first();
+            ->whereHas('dossier', fn ($d) => $d->where('auditeur_id', $this->auditeur->id)->whereNull('retire_de_la_source_at'))->first();
         abort_if($cible === null, 404);
 
         return ReleveHistoriqueActions::telecharger($cible);

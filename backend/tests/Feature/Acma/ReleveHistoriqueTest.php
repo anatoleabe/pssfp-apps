@@ -21,6 +21,7 @@ use App\Services\Lmd\DocumentsOfficiels;
 use App\Support\CandidatureObjectStorage;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
@@ -180,4 +181,34 @@ it('télécharge le relevé depuis la fiche d\'archive et depuis la fiche de l\'
     // Une inscription d'un autre dossier n'est pas accessible depuis la fiche de cet auditeur.
     $autre = ($this->inscription)('90EFP014|2025-2026|FPTC4');
     $this->livewire(NotesAcmaAuditeur::class, ['auditeur' => $this->lie])->call('releve', $autre->uuid)->assertNotFound();
+});
+
+it('refuse en base un relevé historique mal rattaché, ou un second relevé en vigueur pour la même inscription', function (): void {
+    ($this->geler)();
+    $inscription = ($this->inscription)('90EFP001|2024-2025|FPTC4');
+    $document = $this->service->obtenir($inscription, $this->responsable);
+    $ligne = fn (array $champs): array => $champs + ['uuid' => (string) Str::uuid(), 'type' => DocumentDelivre::RELEVE_HISTORIQUE, 'numero' => 'RH-2024-'.Str::random(6),
+        'code_verification' => Str::upper(Str::random(12)), 'titulaire' => 'ESSAI', 'chemin' => 'x.pdf', 'sha256' => str_repeat('0', 64), 'created_at' => now(), 'updated_at' => now()];
+
+    expect(fn () => DB::transaction(fn () => DB::table('documents_delivres')->insert($ligne(['acma_inscription_id' => null]))))
+        ->toThrow(QueryException::class, 'documents_delivres_objet_check');
+    expect(fn () => DB::transaction(fn () => DB::table('documents_delivres')->insert($ligne(['acma_inscription_id' => $inscription->id, 'inscription_annuelle_id' => InscriptionAnnuelle::factory()->create()->id]))))
+        ->toThrow(QueryException::class, 'documents_delivres_objet_check');
+    expect(fn () => DB::transaction(fn () => DB::table('documents_delivres')->insert($ligne(['acma_inscription_id' => $inscription->id]))))
+        ->toThrow(QueryException::class, 'documents_delivres_historique_unique');
+    expect(DocumentDelivre::query()->count())->toBe(1)->and($document->exists)->toBeTrue();
+});
+
+it('ne rend plus un relevé déjà délivré si l\'auditeur est passé en retard de paiement', function (): void {
+    ($this->geler)();
+    $inscription = ($this->inscription)('90EFP001|2024-2025|FPTC4');
+    $document = $this->service->obtenir($inscription, $this->responsable);
+
+    $bareme = BaremeScolarite::factory()->create(['annee_academique' => '2026-2027', 'niveau' => 'M2', 'tranche1_echeance' => now()->subMonth()->toDateString()]);
+    $courante = InscriptionAnnuelle::factory()->create(['auditeur_id' => $this->lie->id, 'bareme_id' => $bareme->id]);
+    Versement::factory()->create(['inscription_annuelle_id' => $courante->id, 'montant' => $bareme->montant_inscription]);
+
+    expect(fn () => $this->service->obtenir($inscription, $this->responsable))->toThrow(InvalidArgumentException::class, 'en retard');
+    app(DocumentsOfficiels::class)->leverRestriction($courante, 'Échéancier signé le 01/12/2026', ($this->compte)('admin'));
+    expect($this->service->obtenir($inscription, $this->responsable)->id)->toBe($document->id);
 });

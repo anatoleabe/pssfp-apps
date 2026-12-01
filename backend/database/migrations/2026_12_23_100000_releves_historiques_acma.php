@@ -21,8 +21,11 @@ return new class extends Migration
 
     public function up(): void
     {
+        // Verrou exclusif bref : ne pas attendre derrière une longue transaction (délivrance d'un document).
+        DB::statement("SET LOCAL lock_timeout = '5s'");
         Schema::table('documents_delivres', function (Blueprint $table): void {
             $table->foreignId('acma_inscription_id')->nullable()->after('deliberation_id')->constrained('acma_inscriptions')->restrictOnDelete();
+            $table->index('acma_inscription_id');
         });
         DB::statement('ALTER TABLE documents_delivres DROP CONSTRAINT documents_delivres_type_check');
         DB::statement('ALTER TABLE documents_delivres ADD CONSTRAINT documents_delivres_type_check CHECK (type IN ('.self::TYPES_AVANT.", 'releve_historique'))");

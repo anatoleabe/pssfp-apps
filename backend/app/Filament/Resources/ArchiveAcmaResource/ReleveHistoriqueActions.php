@@ -40,6 +40,8 @@ final class ReleveHistoriqueActions
                 $inscription = $record->inscriptions()->where('uuid', (string) $data['inscription'])->first();
                 if ($inscription === null) {
                     $action->halt();
+
+                    return null;
                 }
 
                 return self::telecharger($inscription, $action);
