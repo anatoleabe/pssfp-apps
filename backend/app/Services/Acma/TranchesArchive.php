@@ -1,0 +1,193 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Acma;
+
+use App\Models\AcmaComplement;
+use App\Models\AcmaDossier;
+use App\Models\AcmaInscription;
+use App\Models\AcmaResultatUe;
+use App\Models\Parcours;
+use App\Models\RegleEvaluation;
+use App\Services\Lmd\CalculProfil;
+use App\Support\Profil\LigneUe;
+use App\Support\Profil\Tranche;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Support\Collection;
+
+/**
+ * Tranches du profil académique lues dans l'archive ACMA (spec du profil académique §3). Lecture seule et sans refus :
+ * une donnée incomplète est signalée, jamais devinée. Les refus de délivrance restent dans DocumentsHistoriques.
+ */
+final class TranchesArchive
+{
+    /** L'archive ne fournit jamais d'année à partir de celle-ci : la plateforme en fait foi (R1). */
+    public const PREMIERE_ANNEE_PLATEFORME = '2026-2027';
+
+    private const DECISIONS = [
+        Tranche::ADMIS => 'Admis',
+        Tranche::AUTORISE_SOUTENIR => 'Autorisé à soutenir',
+        Tranche::NON_ADMIS => 'Non admis',
+    ];
+
+    /**
+     * Tranches de tous les dossiers d'archive donnés (fiches d'un même auditeur), par année croissante.
+     *
+     * @param  Collection<int, AcmaDossier>  $dossiers
+     * @return list<Tranche>
+     */
+    public function pour(Collection $dossiers): array
+    {
+        $dossiers = EloquentCollection::make($dossiers->filter(fn (AcmaDossier $d): bool => $d->retire_de_la_source_at === null)->values()->all());
+        if ($dossiers->isEmpty()) {
+            return [];
+        }
+        $dossiers->load([
+            'inscriptions' => fn ($q) => $q->whereNull('retire_de_la_source_at'),
+            'inscriptions.resultats' => fn ($q) => $q->whereNull('retire_de_la_source_at'),
+            'inscriptions.resultats.unite',
+            'complements',
+        ]);
+        $libelles = Parcours::query()->get(['code', 'niveau', 'libelle'])->mapWithKeys(fn (Parcours $p): array => [$p->niveau.'|'.$p->code => $p->libelle])->all();
+
+        $tranches = [];
+        foreach ($dossiers as $dossier) {
+            foreach ($dossier->inscriptions as $inscription) {
+                if (! preg_match('/^\d{4}-\d{4}$/', (string) $inscription->annee) || $inscription->annee >= self::PREMIERE_ANNEE_PLATEFORME) {
+                    continue;
+                }
+                $tranche = $this->tranche($inscription, $dossier->complements, $libelles);
+                $cle = $tranche->annee.'|'.$tranche->diplome;
+                if (isset($tranches[$cle])) {
+                    // Même année, même diplôme dans deux fiches : rien n'est compté tant que l'archive n'est pas arbitrée.
+                    $tranches[$cle] = self::enDouble($tranches[$cle]);
+
+                    continue;
+                }
+                $tranches[$cle] = $tranche;
+            }
+        }
+        ksort($tranches);
+
+        return array_values($tranches);
+    }
+
+    /**
+     * @param  Collection<int, AcmaComplement>  $complements  ceux du dossier
+     * @param  array<string, string>  $libelles  libellés des parcours, par « niveau|code »
+     */
+    public function tranche(AcmaInscription $inscription, Collection $complements, array $libelles = []): Tranche
+    {
+        $retenus = $complements->where('champ', 'note_retenue')->pluck('resultat_id')->map(fn ($id): int => (int) $id)->all();
+        $lignes = self::lignes(self::ues($inscription->resultats, $retenus, true));
+        $decision = ArchivesAcma::decision($inscription, $complements);
+        $code = array_key_exists($decision['code'], self::DECISIONS) ? $decision['code'] : null;
+        $moyenne = self::moyenne($inscription, $complements);
+        $niveau = (string) $inscription->niveau;
+        $option = filled($inscription->parcours) ? (string) $inscription->parcours : null;
+
+        $signalements = [];
+        if ($lignes === []) {
+            $signalements[] = 'Aucune note dans ACMA pour cette année.';
+        }
+        if (array_filter($lignes, fn (LigneUe $u): bool => $u->mode === LigneUe::CONFLIT) !== []) {
+            $signalements[] = 'Notes en conflit (fiches fusionnées) : à arbitrer depuis la fiche d\'archive.';
+        }
+        if ($code === null) {
+            $signalements[] = 'Décision non enregistrée : à transcrire du PV signé.';
+        }
+
+        return new Tranche(
+            annee: (string) $inscription->annee,
+            niveau: $niveau,
+            option: $option,
+            optionLibelle: $option === null ? null : ($libelles[$niveau.'|'.$option] ?? $option),
+            diplome: CalculProfil::cleDiplome($niveau, $option),
+            source: Tranche::ACMA,
+            statut: $code === null ? Tranche::SANS_DECISION : Tranche::DEFINITIVE,
+            ues: $lignes,
+            moyenne: $moyenne,
+            mgp: CalculProfil::mgp($lignes),
+            mention: CalculProfil::mention($moyenne, $code),
+            decision: $code,
+            decisionLibelle: $code === null ? null : self::DECISIONS[$code],
+            creditsAcquis: $inscription->credits_acquis === null ? null : (int) $inscription->credits_acquis,
+            provenance: 'Archive ACMA, '.self::sourceDecision($inscription, $complements),
+            reference: (string) $inscription->uuid,
+            signalements: $signalements,
+        );
+    }
+
+    /**
+     * UE d'une inscription d'archive. En conflit non arbitré : exclues ($avecConflits = false, relevé) ou signalées.
+     *
+     * @param  Collection<int, AcmaResultatUe>  $resultats
+     * @param  list<int>  $retenus  résultats retenus en cas de conflit
+     * @return list<array{semestre: string, code: string, intitule: string, intitule_en: ?string, credits: ?int, note: ?float, session: string, acquise: bool, conflit?: bool}>
+     */
+    public static function ues(Collection $resultats, array $retenus, bool $avecConflits = false): array
+    {
+        $unitesRetenues = $resultats->filter(fn (AcmaResultatUe $r): bool => in_array($r->id, $retenus, true))->pluck('unite_id')->all();
+
+        return $resultats
+            ->filter(fn (AcmaResultatUe $r): bool => ! $r->en_conflit || in_array($r->id, $retenus, true)
+                || ($avecConflits && ! in_array($r->unite_id, $unitesRetenues, true)))
+            ->sortBy(fn (AcmaResultatUe $r): string => sprintf('%02d|%s|%010d', (int) $r->unite?->semestre, $r->unite?->code_ue, $r->id))
+            ->map(fn (AcmaResultatUe $r): array => [
+                'semestre' => $r->unite?->semestre ? 'S'.$r->unite->semestre : '—',
+                'code' => (string) ($r->unite?->code_ue ?? '—'),
+                'intitule' => (string) ($r->unite?->intitule_fr ?? '—'),
+                'intitule_en' => filled($r->unite?->intitule_en) ? (string) $r->unite->intitule_en : null,
+                'credits' => $r->credits === null ? null : (int) $r->credits,
+                'note' => $r->moyenne === null ? null : (float) $r->moyenne,
+                'session' => $r->session === 'rattrapage' ? 'Rattrapage' : 'Normale',
+                'acquise' => (bool) $r->acquise,
+            ] + ($avecConflits ? ['conflit' => $r->en_conflit && ! in_array($r->id, $retenus, true)] : []))
+            ->values()->all();
+    }
+
+    /**
+     * @param  list<array{semestre: string, code: string, intitule: string, intitule_en: ?string, credits: ?int, note: ?float, session: string, acquise: bool, conflit?: bool}>  $ues
+     * @return list<LigneUe>
+     */
+    public static function lignes(array $ues): array
+    {
+        return array_map(fn (array $u): LigneUe => new LigneUe(
+            $u['code'], $u['intitule'], $u['intitule_en'], $u['credits'], $u['note'],
+            $u['note'] === null ? null : (RegleEvaluation::gradeNational($u['note'])['grade'] ?? null),
+            $u['semestre'], $u['session'],
+            ($u['conflit'] ?? false) ? LigneUe::CONFLIT : ($u['acquise'] ? LigneUe::ACQUISE : LigneUe::NON_ACQUISE),
+        ), $ues);
+    }
+
+    /**
+     * Moyenne du PV transcrit, sinon celle enregistrée dans ACMA, sinon aucune : jamais la moyenne recalculée.
+     *
+     * @param  Collection<int, AcmaComplement>  $complements
+     */
+    public static function moyenne(AcmaInscription $inscription, Collection $complements): ?float
+    {
+        $pv = $complements->where('champ', 'moyenne')->where('inscription_id', $inscription->id)->sortByDesc('id')->first();
+        if ($pv !== null && $pv->valeur !== ArchivesAcma::SANS_MOYENNE) {
+            return (float) $pv->valeur;
+        }
+
+        return $inscription->moyenneEnregistree();
+    }
+
+    /** @param  Collection<int, AcmaComplement>  $complements */
+    public static function sourceDecision(AcmaInscription $inscription, Collection $complements): string
+    {
+        $pv = $complements->where('champ', 'decision')->where('inscription_id', $inscription->id)->sortByDesc('id')->first();
+
+        return $pv === null ? 'décision enregistrée dans ACMA' : 'décision transcrite du '.$pv->piece_reference;
+    }
+
+    private static function enDouble(Tranche $t): Tranche
+    {
+        return new Tranche($t->annee, $t->niveau, $t->option, $t->optionLibelle, $t->diplome, $t->source, Tranche::SANS_DECISION, $t->ues,
+            $t->moyenne, $t->mgp, $t->mention, null, null, $t->creditsAcquis, $t->provenance, $t->reference, $t->semestres,
+            [...$t->signalements, 'Année en double dans l\'archive (deux fiches) : rien n\'est compté avant arbitrage.']);
+    }
+}

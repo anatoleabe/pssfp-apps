@@ -29,7 +29,7 @@ Les règles R1 à R9, les accès, le plan et les scénarios de test sont ceux de
 
 ## 3. Règles de calcul (rappel)
 
-- **Une seule source par année.** La plateforme si l'inscription y est, sinon l'archive. 2026-2027 n'est jamais repris d'ACMA.
+- **Une seule source par année.** La plateforme dès qu'elle a délibéré l'année (délibération arrêtée), et toujours à partir de 2026-2027 ; sinon l'archive. 2026-2027 n'est jamais repris d'ACMA. Précision de l'étape 2 : les inscriptions de 2025-2026 reprises sur la plateforme pour la scolarité n'y ont ni notes ni délibération, leurs résultats sont dans ACMA.
 - **Le profil se découpe par année, niveau et spécialité.** Le M1 est unique ; chaque M2 prépare un diplôme distinct.
 - **Crédits requis par diplôme** : 60 de M1 et 60 de M2 de la spécialité. Une UE ne compte qu'une fois par diplôme, dans l'année où elle est acquise.
 - **Moyenne et décision d'une année** : celles du jury. Il s'agit de la délibération publiée, ou de la décision enregistrée dans ACMA, ou de celle transcrite d'un PV. La moyenne recalculée n'est jamais imprimée.
