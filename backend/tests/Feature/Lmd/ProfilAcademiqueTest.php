@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Models\AcmaDossier;
 use App\Models\Auditeur;
 use App\Models\BaremeScolarite;
+use App\Models\DocumentDelivre;
 use App\Models\EtapeSaisie;
 use App\Models\InscriptionAnnuelle;
 use App\Models\Jury;
@@ -16,6 +17,7 @@ use App\Models\User;
 use App\Services\Acma\ArchivesAcma;
 use App\Services\Acma\Reprise\RepriseAcma;
 use App\Services\Lmd\Deliberations;
+use App\Services\Lmd\DocumentsProfil;
 use App\Services\Lmd\ImportMaquettes;
 use App\Services\Lmd\InscriptionsPedagogiques;
 use App\Services\Lmd\ProfilAcademique;
@@ -107,6 +109,8 @@ it('ignore une délibération en simulation, rend provisoire une délibération 
         ->and($t->mention)->toBe('Bien')
         ->and($t->provenance)->toContain('publiée le')
         ->and($t->reference)->toBe($this->inscription->uuid)
+        // Rang de la délibération, pour l'écran seulement (P6) ; l'archive n'en a pas.
+        ->and($t->rang)->toBe(1)
         ->and(array_unique(array_map(fn (LigneUe $u): string => $u->mode, $t->ues)))->toBe([LigneUe::ACQUISE])
         ->and(array_sum(array_map(fn (LigneUe $u): int => (int) $u->credits, $t->ues)))->toBe(60)
         ->and($p->diplomes[0]->creditsCapitalises)->toBe(60)
@@ -142,4 +146,20 @@ it('rend un profil vide, sans erreur, pour un auditeur sans inscription ni archi
     expect($p->vide())->toBeTrue()
         ->and($p->diplomes)->toBe([])
         ->and($p->eligibilites)->toBe(['passage_m2' => false, 'soutenance' => [], 'diplome' => []]);
+});
+
+it('ne délivre rien sur une délibération non publiée, puis imprime l\'année publiée et l\'année en cours sans résultat', function (): void {
+    $service = app(DocumentsProfil::class);
+    ($this->arreter)();
+    expect($service->indisponibilite($this->inscription->auditeur))->toBe('Aucune année décidée par un jury : il n\'y a pas encore de profil à délivrer.');
+
+    ($this->publier)();
+    InscriptionAnnuelle::factory()->create(['auditeur_id' => $this->inscription->auditeur_id, 'annee_academique' => '2027-2028', 'niveau' => 'M2',
+        'bareme_id' => BaremeScolarite::query()->create(['annee_academique' => '2027-2028', 'niveau' => 'M2', 'montant_inscription' => 185000,
+            'montant_tranche1' => 500000, 'montant_tranche2' => 500000, 'tranche1_echeance' => now()->addYear()->toDateString()])->id]);
+    $donnees = $service->donnees($this->inscription->auditeur->refresh());
+
+    expect(array_map(fn (array $l): array => [$l['annee'], $l['decision'], $l['moyenne']], $donnees['lignes']))->toBe([['2026-2027', 'Admis', 14.0], ['2027-2028', 'En cours', null]])
+        ->and($donnees['pages'])->toHaveCount(1)
+        ->and($service->obtenir(DocumentDelivre::PROFIL_DETAILLE, $this->inscription->auditeur, ($this->compte)('admin'))->numero)->toStartWith('PD-');
 });
