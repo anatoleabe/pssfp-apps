@@ -18,10 +18,13 @@ class CampagneCandidatureFactory extends Factory
     {
         $promotion = $this->faker->numberBetween(14, 30);
         $year = $this->faker->numberBetween(26, 99);
-        $prefix = "P{$promotion}{$year}-";
+        // Suffixe unique : deux campagnes d'un même test ne partagent jamais leurs numéros de dossier (un préfixe tiré
+        // seulement de la promotion et de l'année se répétait, d'où des « numero_dossier » en double en CI).
+        $code = $this->faker->unique()->lexify('????');
+        $prefix = "P{$promotion}{$year}".strtoupper($code).'-';
 
         return [
-            'slug' => "p{$promotion}-20{$year}-".$this->faker->unique()->lexify('????'),
+            'slug' => "p{$promotion}-20{$year}-".$code,
             'prefix_numero' => $prefix,
             'nom' => "Promotion {$promotion} — Campagne 20{$year}",
             'promotion_numero' => $promotion,
