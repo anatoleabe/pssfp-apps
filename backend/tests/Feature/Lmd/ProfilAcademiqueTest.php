@@ -107,6 +107,8 @@ it('ignore une délibération en simulation, rend provisoire une délibération 
         ->and($t->mention)->toBe('Bien')
         ->and($t->provenance)->toContain('publiée le')
         ->and($t->reference)->toBe($this->inscription->uuid)
+        // Rang de la délibération, pour l'écran seulement (P6) ; l'archive n'en a pas.
+        ->and($t->rang)->toBe(1)
         ->and(array_unique(array_map(fn (LigneUe $u): string => $u->mode, $t->ues)))->toBe([LigneUe::ACQUISE])
         ->and(array_sum(array_map(fn (LigneUe $u): int => (int) $u->credits, $t->ues)))->toBe(60)
         ->and($p->diplomes[0]->creditsCapitalises)->toBe(60)

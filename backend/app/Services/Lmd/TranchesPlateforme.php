@@ -96,6 +96,7 @@ final class TranchesPlateforme
             reference: (string) $inscription->uuid,
             semestres: $this->semestres($resultats, $promotion),
             signalements: $signalements,
+            rang: $retenu?->rang === null ? null : (int) $retenu->rang,
         );
     }
 

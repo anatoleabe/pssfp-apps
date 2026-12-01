@@ -30,6 +30,7 @@ final readonly class Tranche
      * @param  list<LigneUe>  $ues
      * @param  list<array{semestre: string, moyenne: ?float, decision: string}>  $semestres  délibérations semestrielles publiées
      * @param  list<string>  $signalements
+     * @param  int|null  $rang  rang de la délibération (plateforme) : à l'écran seulement, jamais dans un PDF (P6)
      */
     public function __construct(
         public string $annee,
@@ -50,6 +51,7 @@ final readonly class Tranche
         public ?string $reference,
         public array $semestres = [],
         public array $signalements = [],
+        public ?int $rang = null,
     ) {}
 
     public function definitive(): bool

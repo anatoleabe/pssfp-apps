@@ -57,6 +57,7 @@ it('rend le profil d\'un auditeur lié d\'après l\'archive, avec grades et MGP 
         ->and($p->tranches[0]->moyenne)->toBe(13.5)
         ->and($p->tranches[0]->mention)->toBe('Assez bien')
         ->and($p->tranches[0]->mgp)->toBe(2.85)
+        ->and($p->tranches[0]->rang)->toBeNull()
         ->and(array_map(fn (LigneUe $u): ?string => $u->grade, $p->tranches[0]->ues))->toBe(['B', 'B-'])
         ->and($p->tranches[1]->signalements)->toContain('Décision non enregistrée : à transcrire du PV signé.')
         // Sans décision, rien n'est capitalisé en M2 : 60 crédits de M1 seulement.
