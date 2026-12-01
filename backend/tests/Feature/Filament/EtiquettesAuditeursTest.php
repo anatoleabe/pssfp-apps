@@ -7,6 +7,7 @@ use App\Filament\Resources\AuditeurResource\Pages\ListAuditeurs;
 use App\Filament\Resources\AuditeurResource\Pages\ViewAuditeur;
 use App\Filament\Resources\EtiquetteResource;
 use App\Filament\Resources\EtiquetteResource\Pages\ManageEtiquettes;
+use App\Livewire\HistoriqueAuditeur;
 use App\Models\Auditeur;
 use App\Models\Etiquette;
 use App\Models\User;
@@ -69,7 +70,8 @@ it('fixe les étiquettes depuis la fiche, et l\'historique le montre', function 
         ->assertNotified('Étiquettes enregistrées');
 
     expect($this->a->etiquettes()->pluck('nom')->all())->toBe(['Président de l\'amicale']);
-    $this->livewire(ViewAuditeur::class, ['record' => $this->a->getRouteKey()])
+    // L'historique de la fiche se charge après elle (rapidité, 01/12/2026).
+    $this->livewire(HistoriqueAuditeur::class, ['auditeur' => $this->a])
         ->assertSee('Étiquette posée : Président de l\'amicale')
         ->assertSee('Étiquette retirée : Campus B');
 });
