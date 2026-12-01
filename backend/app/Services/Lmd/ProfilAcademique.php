@@ -61,20 +61,24 @@ final class ProfilAcademique
      */
     public static function fusionner(array $plateforme, array $archive): array
     {
-        $parAnnee = [];
+        // Clé année, niveau, diplôme : deux options de M2 la même année restent deux tranches.
+        $retenues = [];
         foreach ($archive as $t) {
-            $parAnnee[$t->annee.'|'.$t->niveau] = $t;
+            $retenues[$t->annee.'|'.$t->niveau.'|'.$t->diplome] = $t;
         }
         foreach ($plateforme as $t) {
-            $cle = $t->annee.'|'.$t->niveau;
-            $deliberee = $t->statut !== Tranche::SANS_DECISION;
-            if ($deliberee || $t->annee >= TranchesArchive::PREMIERE_ANNEE_PLATEFORME || ! isset($parAnnee[$cle])) {
-                $parAnnee[$cle] = $t;
+            $memeAnnee = array_filter(array_keys($retenues), fn (string $cle): bool => str_starts_with($cle, $t->annee.'|'.$t->niveau.'|'));
+            $prime = $t->statut !== Tranche::SANS_DECISION || $t->annee >= TranchesArchive::PREMIERE_ANNEE_PLATEFORME || $memeAnnee === [];
+            if ($prime) {
+                foreach ($memeAnnee as $cle) {
+                    unset($retenues[$cle]);
+                }
+                $retenues[$t->annee.'|'.$t->niveau.'|'.$t->diplome] = $t;
             }
         }
-        ksort($parAnnee);
+        ksort($retenues);
 
-        return array_values($parAnnee);
+        return array_values($retenues);
     }
 
     /**

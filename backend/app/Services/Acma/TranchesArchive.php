@@ -13,7 +13,6 @@ use App\Models\RegleEvaluation;
 use App\Services\Lmd\CalculProfil;
 use App\Support\Profil\LigneUe;
 use App\Support\Profil\Tranche;
-use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 
 /**
@@ -39,16 +38,17 @@ final class TranchesArchive
      */
     public function pour(Collection $dossiers): array
     {
-        $dossiers = EloquentCollection::make($dossiers->filter(fn (AcmaDossier $d): bool => $d->retire_de_la_source_at === null)->values()->all());
-        if ($dossiers->isEmpty()) {
+        $ids = $dossiers->filter(fn (AcmaDossier $d): bool => $d->retire_de_la_source_at === null)->pluck('id');
+        if ($ids->isEmpty()) {
             return [];
         }
-        $dossiers->load([
+        // Lecture propre : les relations déjà chargées par l'appelant (fiche d'archive) ne sont pas remplacées.
+        $dossiers = AcmaDossier::query()->whereKey($ids)->orderBy('id')->with([
             'inscriptions' => fn ($q) => $q->whereNull('retire_de_la_source_at'),
             'inscriptions.resultats' => fn ($q) => $q->whereNull('retire_de_la_source_at'),
             'inscriptions.resultats.unite',
             'complements',
-        ]);
+        ])->get();
         $libelles = Parcours::query()->get(['code', 'niveau', 'libelle'])->mapWithKeys(fn (Parcours $p): array => [$p->niveau.'|'.$p->code => $p->libelle])->all();
 
         $tranches = [];
@@ -133,7 +133,11 @@ final class TranchesArchive
         return $resultats
             ->filter(fn (AcmaResultatUe $r): bool => ! $r->en_conflit || in_array($r->id, $retenus, true)
                 || ($avecConflits && ! in_array($r->unite_id, $unitesRetenues, true)))
-            ->sortBy(fn (AcmaResultatUe $r): string => sprintf('%02d|%s|%010d', (int) $r->unite?->semestre, $r->unite?->code_ue, $r->id))
+            // Ordre du relevé : semestre puis code, comme toujours ; l'identifiant ne départage que les doublons.
+            ->sortBy([
+                fn (AcmaResultatUe $a, AcmaResultatUe $b): int => sprintf('%02d|%s', (int) $a->unite?->semestre, $a->unite?->code_ue) <=> sprintf('%02d|%s', (int) $b->unite?->semestre, $b->unite?->code_ue),
+                fn (AcmaResultatUe $a, AcmaResultatUe $b): int => $a->id <=> $b->id,
+            ])
             ->map(fn (AcmaResultatUe $r): array => [
                 'semestre' => $r->unite?->semestre ? 'S'.$r->unite->semestre : '—',
                 'code' => (string) ($r->unite?->code_ue ?? '—'),
@@ -184,10 +188,12 @@ final class TranchesArchive
         return $pv === null ? 'décision enregistrée dans ACMA' : 'décision transcrite du '.$pv->piece_reference;
     }
 
+    private const EN_DOUBLE = 'Année en double dans l\'archive (deux fiches) : rien n\'est compté avant arbitrage.';
+
     private static function enDouble(Tranche $t): Tranche
     {
         return new Tranche($t->annee, $t->niveau, $t->option, $t->optionLibelle, $t->diplome, $t->source, Tranche::SANS_DECISION, $t->ues,
-            $t->moyenne, $t->mgp, $t->mention, null, null, $t->creditsAcquis, $t->provenance, $t->reference, $t->semestres,
-            [...$t->signalements, 'Année en double dans l\'archive (deux fiches) : rien n\'est compté avant arbitrage.']);
+            $t->moyenne, $t->mgp, null, null, null, $t->creditsAcquis, $t->provenance, $t->reference, $t->semestres,
+            array_values(array_unique([...$t->signalements, self::EN_DOUBLE])));
     }
 }

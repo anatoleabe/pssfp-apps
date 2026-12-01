@@ -71,7 +71,7 @@ it('ne recompte pas une UE de même code acquise deux fois, ni une note absente'
 
 it('ne capitalise rien d\'une tranche provisoire, sans décision, ou d\'une UE en conflit', function (): void {
     $diplomes = CalculProfil::diplomes([
-        trancheProfil('2025-2026', 'M1', 'TC', [ueProfil('FP1', 30, 14.0), ueProfil('FP2', 30, 13.0, LigneUe::CONFLIT)]),
+        trancheProfil('2025-2026', 'M1', 'TC', [ueProfil('FP1', 30, 14.0), ueProfil('FP2', 30, 13.0, LigneUe::CONFLIT)], Tranche::NON_ADMIS),
         trancheProfil('2026-2027', 'M2', 'ACFP', [ueProfil('AU1', 44, 14.0)], Tranche::AUTORISE_SOUTENIR, Tranche::PROVISOIRE),
         trancheProfil('2026-2027', 'M2', 'MPP', [ueProfil('MP1', 44, 14.0)], null, Tranche::SANS_DECISION),
     ]);
@@ -100,9 +100,10 @@ it('calcule la moyenne de cycle pondérée par les crédits, seulement quand le 
 });
 
 it('donne des éligibilités indicatives aux seuils de 60 et 44 crédits', function (): void {
+    // Décisions « ajourné » : seuls les crédits des UE comptent.
     $profil = fn (int $m1, int $m2): array => CalculProfil::eligibilites(CalculProfil::diplomes([
-        trancheProfil('2024-2025', 'M1', 'TC', [ueProfil('FP1', $m1, 14.0)]),
-        trancheProfil('2025-2026', 'M2', 'ACFP', [ueProfil('AU1', $m2, 14.0)]),
+        trancheProfil('2024-2025', 'M1', 'TC', [ueProfil('FP1', $m1, 14.0)], Tranche::NON_ADMIS),
+        trancheProfil('2025-2026', 'M2', 'ACFP', [ueProfil('AU1', $m2, 14.0)], Tranche::NON_ADMIS),
     ]));
 
     expect($profil(59, 43))->toBe(['passage_m2' => false, 'soutenance' => ['M2-ACFP' => false], 'diplome' => ['M2-ACFP' => false]])
@@ -132,4 +133,46 @@ it('garde la plateforme quand elle a délibéré l\'année, l\'archive sinon, et
         ->toBe(['2025-2026 M1 acma', '2026-2027 M2 plateforme'])
         ->and($sources([trancheSource('2024-2025', 'M2', Tranche::PLATEFORME, Tranche::SANS_DECISION)], []))
         ->toBe(['2024-2025 M2 plateforme']);
+});
+
+it('laisse la décision du jury primer : admis sans toutes les UE, le diplôme est complet et signalé', function (): void {
+    $diplomes = CalculProfil::diplomes([
+        trancheProfil('2023-2024', 'M1', 'TC', [ueProfil('FP1', 30, 14.0), ueProfil('FP2', 30, 10.0, LigneUe::NON_ACQUISE)]),
+        trancheProfil('2024-2025', 'M2', 'ACFP', [ueProfil('AU1', 30, 14.0), ueProfil('AU2', 30, 9.0, LigneUe::NON_ACQUISE)], Tranche::AUTORISE_SOUTENIR),
+    ]);
+
+    expect(array_map(fn ($d): array => [$d->cle, $d->creditsCapitalises, $d->creditsDesUes, $d->completeParLeJury()], $diplomes))
+        ->toBe([['M1', 60, 30, true], ['M2-ACFP', 44, 30, true]])
+        ->and($diplomes[0]->uesRestantes)->toBe([])
+        ->and(array_map(fn (LigneUe $u): string => $u->code, $diplomes[1]->uesRestantes))->toBe(['AU2'])
+        ->and(CalculProfil::eligibilites($diplomes))->toBe(['passage_m2' => true, 'soutenance' => ['M2-ACFP' => true], 'diplome' => ['M2-ACFP' => false]]);
+});
+
+it('pondère la moyenne de cycle par les 60 crédits de chaque diplôme, même admis sans toutes les UE', function (): void {
+    $diplomes = CalculProfil::diplomes([
+        trancheProfil('2023-2024', 'M1', 'TC', [ueProfil('FP1', 30, 14.0)], moyenne: 12.0),
+        trancheProfil('2024-2025', 'M2', 'ACFP', [ueProfil('AU1', 60, 14.0)], moyenne: 15.0),
+    ]);
+
+    expect(CalculProfil::moyennesCycle($diplomes))->toBe(['M2-ACFP' => 13.5]);
+});
+
+it('liste les UE restantes d\'après la dernière année qui a des notes', function (): void {
+    $diplomes = CalculProfil::diplomes([
+        trancheProfil('2025-2026', 'M1', 'TC', [ueProfil('FP1', 30, 14.0), ueProfil('FP2', 30, 9.0, LigneUe::NON_ACQUISE)], Tranche::NON_ADMIS),
+        trancheProfil('2026-2027', 'M1', 'TC', [], null, Tranche::SANS_DECISION),
+    ]);
+
+    expect(array_map(fn (LigneUe $u): string => $u->code, $diplomes[0]->uesRestantes))->toBe(['FP2'])
+        ->and($diplomes[0]->creditsRestants())->toBe(30);
+});
+
+it('garde deux options de M2 de la même année dans l\'archive, et la plateforme les remplace quand elle a délibéré', function (): void {
+    $m2 = fn (string $option, string $source, string $statut = Tranche::DEFINITIVE): Tranche => new Tranche('2025-2026', 'M2', $option, $option,
+        CalculProfil::cleDiplome('M2', $option), $source, $statut, [], null, null, null, null, null, null, $source, null);
+
+    expect(array_map(fn (Tranche $t): string => $t->diplome.' '.$t->source, ProfilAcademique::fusionner([], [$m2('ACFP', Tranche::ACMA), $m2('GTFP', Tranche::ACMA)])))
+        ->toBe(['M2-ACFP acma', 'M2-GTFP acma'])
+        ->and(array_map(fn (Tranche $t): string => $t->diplome.' '.$t->source, ProfilAcademique::fusionner([$m2('MPP', Tranche::PLATEFORME)], [$m2('ACFP', Tranche::ACMA), $m2('GTFP', Tranche::ACMA)])))
+        ->toBe(['M2-MPP plateforme']);
 });

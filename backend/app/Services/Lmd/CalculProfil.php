@@ -88,8 +88,21 @@ final class CalculProfil
                 }
             }
             $derniere = $groupe[count($groupe) - 1];
-            $restantes = array_values(array_filter($derniere->ues, fn (LigneUe $u): bool => ! isset($comptees[$u->code]) && $u->mode !== LigneUe::CAPITALISEE));
-            $diplomes[] = new Diplome((string) $cle, $derniere->niveau, $derniere->option, $derniere->optionLibelle, $credits, self::CREDITS_DIPLOME, $groupe, $restantes);
+            // La décision du jury prime (R4, R8) : admis, le diplôme est complet ; autorisé à soutenir, 44 crédits au moins
+            // (lot 15e, R7 : « admis sans toutes les UE »). Les crédits comptés sur les UE restent la base sinon.
+            $decision = self::derniereDefinitive($groupe)?->decision;
+            $plancher = match ($decision) {
+                Tranche::ADMIS => self::CREDITS_DIPLOME,
+                Tranche::AUTORISE_SOUTENIR => self::CREDITS_SOUTENANCE,
+                default => 0,
+            };
+            $parJury = $credits < $plancher;
+            $avecUes = array_values(array_filter($groupe, fn (Tranche $t): bool => $t->ues !== []));
+            $reference = $avecUes === [] ? $derniere : $avecUes[count($avecUes) - 1];
+            $restantes = $decision === Tranche::ADMIS ? [] : array_values(array_filter($reference->ues,
+                fn (LigneUe $u): bool => ! isset($comptees[$u->code]) && $u->mode !== LigneUe::CAPITALISEE));
+            $diplomes[] = new Diplome((string) $cle, $derniere->niveau, $derniere->option, $derniere->optionLibelle, max($credits, $plancher),
+                self::CREDITS_DIPLOME, $groupe, $restantes, $parJury ? $credits : null);
         }
 
         return $diplomes;
@@ -144,13 +157,22 @@ final class CalculProfil
             if ($d->niveau !== 'M2') {
                 continue;
             }
-            $moyenne = self::moyenneCycle($m1?->derniereDecision(), $m1?->creditsCapitalises ?? 0, $d->derniereDecision(), $d->creditsCapitalises);
+            // Chaque année compte pour les 60 crédits de son diplôme (P3), même admise sans toutes ses UE.
+            $moyenne = self::moyenneCycle($m1?->derniereDecision(), self::CREDITS_DIPLOME, $d->derniereDecision(), self::CREDITS_DIPLOME);
             if ($moyenne !== null) {
                 $moyennes[$d->cle] = $moyenne;
             }
         }
 
         return $moyennes;
+    }
+
+    /** @param  list<Tranche>  $tranches */
+    private static function derniereDefinitive(array $tranches): ?Tranche
+    {
+        $definitives = array_values(array_filter($tranches, fn (Tranche $t): bool => $t->definitive()));
+
+        return $definitives === [] ? null : $definitives[count($definitives) - 1];
     }
 
     /** @param  list<Diplome>  $diplomes */

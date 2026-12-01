@@ -75,7 +75,8 @@ it('reprend la décision et la moyenne transcrites d\'un PV, avec leur référen
         // Le rattrapage est porté par l'UE ; l'UE non acquise reste due.
         ->and(array_map(fn (LigneUe $u): array => [$u->code, $u->session, $u->mode], $t->ues))->toBe([['AU301', 'Rattrapage', LigneUe::ACQUISE], ['AU302', 'Normale', LigneUe::NON_ACQUISE]]);
     $acfp = $this->profil->pourAuditeur($this->lie->refresh())->diplomes[1];
-    expect($acfp->creditsCapitalises)->toBe(22)
+    // Autorisé à soutenir : 44 crédits par décision du jury, dont 22 d'UE validées.
+    expect([$acfp->creditsCapitalises, $acfp->creditsDesUes])->toBe([44, 22])
         ->and(array_map(fn (LigneUe $u): string => $u->code, $acfp->uesRestantes))->toBe(['AU302']);
 });
 
@@ -125,4 +126,16 @@ it('rend les seules années du dossier demandé', function (): void {
     $ids = fn (AcmaDossier $d): array => array_map(fn (Tranche $t): ?string => $t->reference, $this->profil->pourDossierArchive($d)->tranches);
 
     expect($ids(($this->dossier)('90EFP014')))->toBe(AcmaInscription::query()->whereHas('dossier', fn ($q) => $q->where('matricule', '90EFP014'))->orderBy('annee')->pluck('uuid')->all());
+});
+
+it('ne compte rien d\'une année présente dans deux fiches d\'archive liées au même auditeur, et le signale', function (): void {
+    app(ArchivesAcma::class)->arbitrer(($this->dossier)('90EFP014'), 'lie', $this->lie, 'Même personne, fiche en double dans ACMA', ($this->compte)('admin'));
+
+    $p = $this->profil->pourAuditeur($this->lie->refresh());
+    $doublon = collect($p->tranches)->first(fn (Tranche $t): bool => $t->annee === '2024-2025');
+
+    expect([$doublon->statut, $doublon->decision, $doublon->mention])->toBe([Tranche::SANS_DECISION, null, null])
+        ->and($doublon->signalements)->toContain('Année en double dans l\'archive (deux fiches) : rien n\'est compté avant arbitrage.')
+        // Le M1 admis de 2025-2026 (seconde fiche) reste compté.
+        ->and(array_map(fn ($d): array => [$d->cle, $d->creditsCapitalises], $p->diplomes))->toBe([['M1', 60], ['M2-ACFP', 0]]);
 });

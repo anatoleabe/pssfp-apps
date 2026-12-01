@@ -9,7 +9,8 @@ final readonly class Diplome
 {
     /**
      * @param  list<Tranche>  $tranches  par année croissante
-     * @param  list<LigneUe>  $uesRestantes  UE non encore acquises, d'après la dernière tranche
+     * @param  list<LigneUe>  $uesRestantes  UE non encore acquises, d'après la dernière tranche qui a des notes
+     * @param  int|null  $creditsDesUes  crédits comptés sur les UE quand la décision du jury les complète (admis sans toutes les UE)
      */
     public function __construct(
         public string $cle,
@@ -20,7 +21,14 @@ final readonly class Diplome
         public int $creditsRequis,
         public array $tranches,
         public array $uesRestantes,
+        public ?int $creditsDesUes = null,
     ) {}
+
+    /** Crédits complétés par la décision du jury (lot 15e, R7) : à signaler à l'écran comme dans les documents. */
+    public function completeParLeJury(): bool
+    {
+        return $this->creditsDesUes !== null;
+    }
 
     public function creditsRestants(): int
     {
