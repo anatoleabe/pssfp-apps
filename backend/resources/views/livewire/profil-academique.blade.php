@@ -30,6 +30,18 @@
                 · 1re inscription {{ $profil->identite['premiere_inscription'] }}
             </p>
             <p>{{ $formation }}</p>
+            @if ($peutDelivrer)
+                @if ($indisponibilite)
+                    <p class="mt-2"><strong>Profil non délivrable pour l'instant :</strong> {{ $indisponibilite }}</p>
+                @else
+                    <div class="mt-2 flex flex-wrap gap-2">
+                        @foreach ([\App\Models\DocumentDelivre::PROFIL_SYNTHETIQUE => 'Profil synthétique (PDF)', \App\Models\DocumentDelivre::PROFIL_DETAILLE => 'Profil détaillé (PDF)'] as $type => $libelle)
+                            <x-filament::button size="sm" color="gray" icon="heroicon-o-document-arrow-down" wire:click="telecharger('{{ $type }}')"
+                                wire:loading.attr="disabled" wire:target="telecharger('{{ $type }}')">{{ $libelle }}</x-filament::button>
+                        @endforeach
+                    </div>
+                @endif
+            @endif
         </section>
 
         <section aria-labelledby="profil-diplomes">

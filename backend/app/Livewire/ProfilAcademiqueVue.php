@@ -8,11 +8,18 @@ use App\Filament\Resources\ArchiveAcmaResource;
 use App\Filament\Resources\AuditeurResource;
 use App\Models\AcmaDossier;
 use App\Models\Auditeur;
+use App\Models\DocumentDelivre;
+use App\Services\Lmd\DocumentsOfficiels;
+use App\Services\Lmd\DocumentsProfil;
 use App\Services\Lmd\PermissionsLmd;
 use App\Services\Lmd\ProfilAcademique;
+use Filament\Notifications\Notification;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\View\View;
+use InvalidArgumentException;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Onglet « Profil académique » (spec du profil académique, étape 3) de la fiche d'un auditeur ou de la fiche d'archive
@@ -56,11 +63,34 @@ final class ProfilAcademiqueVue extends Component
         return view('livewire.chargement', ['libelle' => 'Calcul du profil académique…']);
     }
 
+    /** Profil synthétique ou détaillé (étape 4) : droit de délivrance (P2) ; même document tant que rien ne change. */
+    public function telecharger(string $type): ?StreamedResponse
+    {
+        abort_unless(in_array($type, DocumentDelivre::PROFILS, true), 404);
+        abort_unless((bool) auth()->user()?->can(DocumentsProfil::PERMISSION), 403);
+        try {
+            $document = app(DocumentsProfil::class)->obtenir($type, $this->auditeur ?? $this->dossier, auth()->user());
+            $pdf = app(DocumentsOfficiels::class)->contenu($document);
+        } catch (InvalidArgumentException|AuthorizationException $e) {
+            Notification::make()->danger()->title('Profil indisponible')->body($e->getMessage())->send();
+
+            return null;
+        }
+
+        return response()->streamDownload(function () use ($pdf): void {
+            echo $pdf;
+        }, 'profil-'.$document->numero.'.pdf', ['Content-Type' => 'application/pdf']);
+    }
+
     public function render(ProfilAcademique $service): View
     {
         $profil = $this->auditeur !== null ? $service->pourAuditeur($this->auditeur) : $service->pourDossierArchive($this->dossier);
+        $peutDelivrer = (bool) auth()->user()?->can(DocumentsProfil::PERMISSION);
 
-        return view('livewire.profil-academique', ['profil' => $profil, 'formation' => (string) config('formation.intitule')]);
+        return view('livewire.profil-academique', [
+            'profil' => $profil, 'formation' => (string) config('formation.intitule'), 'peutDelivrer' => $peutDelivrer,
+            'indisponibilite' => $peutDelivrer && ! $profil->vide() ? app(DocumentsProfil::class)->indisponibilite($this->auditeur ?? $this->dossier) : null,
+        ]);
     }
 
     private function autoriser(): void

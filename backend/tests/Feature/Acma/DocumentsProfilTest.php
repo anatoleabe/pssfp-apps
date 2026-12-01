@@ -1,0 +1,132 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Models\AcmaDossier;
+use App\Models\AcmaInscription;
+use App\Models\Auditeur;
+use App\Models\DocumentDelivre;
+use App\Models\User;
+use App\Services\Acma\ArchivesAcma;
+use App\Services\Acma\Reprise\GelArchive;
+use App\Services\Acma\Reprise\RepriseAcma;
+use App\Services\Lmd\DocumentsOfficiels;
+use App\Services\Lmd\DocumentsProfil;
+use App\Support\CandidatureObjectStorage;
+use Database\Seeders\RolePermissionSeeder;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Tests\Support\Acma\TransitAcma;
+
+uses()->group('acma', 'lmd');
+
+/* Profil académique, étape 4 : profils synthétique (PS-) et détaillé (PD-) délivrés, scellés (jeu fictif de la reprise). */
+
+beforeEach(function (): void {
+    Storage::fake('local');
+    Storage::fake(CandidatureObjectStorage::DISK);
+    Notification::fake();
+    Queue::fake();
+    Http::fake();
+    $this->seed(RolePermissionSeeder::class);
+    $this->compte = fn (string $role): User => tap(User::factory()->create(['email' => $role.'-'.Str::random(6).'@pssfp.local']), fn (User $u) => $u->assignRole($role));
+    $this->lie = Auditeur::factory()->create();
+    matriculeDeTest($this->lie->candidature, ['matricule' => '90EFP001', 'nom' => 'ALPHA', 'prenom' => 'Béta', 'epouse' => null, 'date_naissance' => '1985-03-12']);
+    TransitAcma::construire();
+    app(RepriseAcma::class)->executer(($this->compte)('admin'), null, true);
+    $this->admin = ($this->compte)('admin');
+    $this->responsable = ($this->compte)('scolarite_responsable');
+    $this->service = app(DocumentsProfil::class);
+    $this->geler = fn () => app(GelArchive::class)->geler(($this->compte)('admin'));
+    $this->m2 = fn (): AcmaInscription => AcmaInscription::query()->where('cle_source', '90EFP001|2025-2026|AUCO5')->firstOrFail();
+    $this->annee = now('Africa/Douala')->format('Y');
+});
+
+it('attend le gel de l\'archive et la décision de chaque année d\'archive avant de délivrer', function (): void {
+    expect($this->service->indisponibilite($this->lie))->toContain('pas encore gelée');
+    ($this->geler)();
+    expect($this->service->indisponibilite($this->lie))->toBe('L\'année 2025-2026 (M2 · ACFP) n\'a pas de décision dans l\'archive : transcrivez celle du PV signé depuis la fiche d\'archive.');
+
+    app(ArchivesAcma::class)->transcrireDecision(($this->m2)(), 'autorise_soutenir', '12,40', false, 'PV n° 4/2026', 'PV de délibération signé du M2', $this->responsable);
+
+    expect($this->service->indisponibilite($this->lie))->toBeNull();
+});
+
+it('délivre un profil synthétique scellé, vérifiable sans note, et rend le même tant que rien ne change', function (): void {
+    ($this->geler)();
+    app(ArchivesAcma::class)->transcrireDecision(($this->m2)(), 'autorise_soutenir', '12,40', false, 'PV n° 4/2026', 'PV de délibération signé du M2', $this->responsable);
+
+    $document = $this->service->obtenir(DocumentDelivre::PROFIL_SYNTHETIQUE, $this->lie, $this->admin);
+
+    expect($document->numero)->toBe('PS-'.$this->annee.'-000001')
+        ->and([$document->auditeur_id, $document->acma_dossier_id, $document->inscription_annuelle_id])->toBe([$this->lie->id, null, null])
+        ->and($document->empreinte_donnees)->toHaveLength(64)
+        ->and(hash('sha256', app(DocumentsOfficiels::class)->contenu($document)))->toBe($document->sha256)
+        ->and(app(DocumentsOfficiels::class)->contenu($document))->toStartWith('%PDF')
+        ->and($this->service->obtenir(DocumentDelivre::PROFIL_SYNTHETIQUE, $this->lie, $this->admin)->id)->toBe($document->id);
+    $this->getJson('/v1/documents/verification/'.$document->code_verification)->assertOk()
+        ->assertJsonPath('data.libelle', 'Profil académique (synthèse)')->assertJsonPath('data.statut', 'authentique')
+        ->assertJsonMissingPath('data.matricule')->assertJsonMissingPath('data.moyenne');
+});
+
+it('délivre une nouvelle édition quand les données changent, l\'ancienne restant authentique', function (): void {
+    ($this->geler)();
+    app(ArchivesAcma::class)->transcrireDecision(($this->m2)(), 'autorise_soutenir', '12,40', false, 'PV n° 4/2026', 'PV de délibération signé du M2', $this->responsable);
+    $premier = $this->service->obtenir(DocumentDelivre::PROFIL_SYNTHETIQUE, $this->lie, $this->admin);
+
+    $this->lie->candidature->forceFill(['lieu_naissance' => 'Ville corrigée'])->save();
+    $second = $this->service->obtenir(DocumentDelivre::PROFIL_SYNTHETIQUE, $this->lie->refresh(), $this->admin);
+
+    expect($second->numero)->toBe('PS-'.$this->annee.'-000002')
+        ->and($second->empreinte_donnees)->not->toBe($premier->empreinte_donnees)
+        ->and($premier->refresh()->estRevoque())->toBeFalse();
+});
+
+it('compose le profil détaillé d\'une synthèse et d\'une page par année décidée, sans rang', function (): void {
+    ($this->geler)();
+    app(ArchivesAcma::class)->transcrireDecision(($this->m2)(), 'autorise_soutenir', '12,40', false, 'PV n° 4/2026', 'PV de délibération signé du M2', $this->responsable);
+
+    $donnees = $this->service->donnees($this->lie);
+    $html = view('pdf.lmd.profil-detaille', ['profil' => $donnees, 'numero' => 'PD-X', 'code' => 'X', 'url' => 'u', 'qr' => '', 'edite_le' => now()])->render();
+    $document = $this->service->obtenir(DocumentDelivre::PROFIL_DETAILLE, $this->lie, $this->admin);
+
+    expect($donnees['pages'])->toHaveCount(2)
+        ->and(array_column($donnees['lignes'], 'decision'))->toBe(['Admis', 'Autorisé à soutenir'])
+        ->and(array_column($donnees['diplomes'], 'capitalises'))->toBe([60, 44])
+        ->and(substr_count($html, 'RELEVÉ DE NOTES'))->toBe(2)
+        ->and($html)->toContain('PROFIL ACADÉMIQUE')->toContain('Le Doyen')->toContain('dont 22 d\'UE validées')
+        ->not->toContain('Rang')
+        ->and($document->numero)->toBe('PD-'.$this->annee.'-000001')
+        ->and(app(DocumentsOfficiels::class)->contenu($document))->toStartWith('%PDF');
+});
+
+it('délivre le profil d\'un ancien sans compte, rattaché à son dossier d\'archive, une fois sa naissance sûre', function (): void {
+    ($this->geler)();
+    $dossier = AcmaDossier::query()->where('matricule', '90EFP016')->firstOrFail();
+    $inscription = $dossier->inscriptions()->firstOrFail();
+    app(ArchivesAcma::class)->transcrireDecision($inscription, 'admis', '13,10', false, 'PV n° 2/2025', 'PV de délibération signé du M2', $this->responsable);
+    expect($this->service->indisponibilite($dossier))->toContain('Date de naissance incertaine');
+
+    app(ArchivesAcma::class)->completerDateNaissance($dossier, '1975-06-01', 'Dossier papier', 'Date relevée sur l\'acte de naissance', $this->responsable);
+    $document = $this->service->obtenir(DocumentDelivre::PROFIL_SYNTHETIQUE, $dossier->refresh(), $this->admin);
+
+    expect([$document->auditeur_id, $document->acma_dossier_id])->toBe([null, $dossier->id])
+        ->and($this->service->donnees($dossier)['identite']['naissance'])->toBe('01/06/1975');
+});
+
+it('réserve la délivrance au droit « relevés et profils » et la base refuse un profil sans titulaire', function (): void {
+    ($this->geler)();
+    app(ArchivesAcma::class)->transcrireDecision(($this->m2)(), 'autorise_soutenir', '12,40', false, 'PV n° 4/2026', 'PV de délibération signé du M2', $this->responsable);
+
+    expect(fn () => $this->service->obtenir(DocumentDelivre::PROFIL_SYNTHETIQUE, $this->lie, $this->responsable))->toThrow(AuthorizationException::class);
+    expect(fn () => DB::transaction(fn () => DocumentDelivre::query()->create([
+        'type' => DocumentDelivre::PROFIL_SYNTHETIQUE, 'numero' => 'PS-X', 'code_verification' => 'ABCDEFGHIJKL', 'titulaire' => 'X',
+        'chemin' => 'x.pdf', 'sha256' => str_repeat('0', 64), 'empreinte_donnees' => str_repeat('0', 64), 'delivre_par' => $this->admin->id,
+    ])))->toThrow(QueryException::class);
+});

@@ -196,11 +196,12 @@ final class DocumentsHistoriques
     }
 
     /**
-     * Date et lieu de naissance sûrs : complément, sinon date complète d'ACMA ni « vers » ni « à vérifier ».
+     * Date et lieu de naissance sûrs : complément, sinon date complète d'ACMA ni « vers » ni « à vérifier ». Partagée avec
+     * le profil académique délivré d'un ancien sans compte.
      *
      * @return array{0: string, 1: ?string} date, lieu
      */
-    private static function naissance(AcmaDossier $dossier): array
+    public static function naissance(AcmaDossier $dossier): array
     {
         $complement = $dossier->complements->where('champ', 'date_naissance')->sortByDesc('id')->first();
         $date = $complement !== null ? CarbonImmutable::parse($complement->valeur)

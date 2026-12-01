@@ -6,8 +6,12 @@ use App\Filament\Resources\ArchiveAcmaResource\Pages\ViewArchiveAcma;
 use App\Filament\Resources\AuditeurResource\Pages\ViewAuditeur;
 use App\Livewire\ProfilAcademiqueVue;
 use App\Models\AcmaDossier;
+use App\Models\AcmaInscription;
 use App\Models\Auditeur;
+use App\Models\DocumentDelivre;
 use App\Models\User;
+use App\Services\Acma\ArchivesAcma;
+use App\Services\Acma\Reprise\GelArchive;
 use App\Services\Acma\Reprise\RepriseAcma;
 use App\Support\CandidatureObjectStorage;
 use Database\Seeders\RolePermissionSeeder;
@@ -92,4 +96,22 @@ it('ajoute l\'onglet aux deux fiches, chargé après elles', function (): void {
     Livewire::test(ViewAuditeur::class, ['record' => $this->lie->getRouteKey()])->assertOk()->assertSee('Profil académique');
     Livewire::test(ViewArchiveAcma::class, ['record' => AcmaDossier::query()->where('matricule', '90EFP016')->firstOrFail()->getRouteKey()])
         ->assertOk()->assertSee('Profil académique');
+});
+
+it('propose les PDF du profil au seul détenteur du droit de délivrance, avec le motif tant qu\'ils sont indisponibles', function (): void {
+    $this->actingAs(($this->compte)('scolarite_responsable'));
+    Livewire::test(ProfilAcademiqueVue::class, ['auditeur' => $this->lie])->assertDontSee('Profil synthétique (PDF)')->assertDontSee('non délivrable');
+
+    $this->actingAs(($this->compte)('admin'));
+    Livewire::test(ProfilAcademiqueVue::class, ['auditeur' => $this->lie])
+        ->assertSee('Profil non délivrable pour l\'instant', false)->assertSee('pas encore gelée')->assertDontSee('Profil synthétique (PDF)');
+
+    app(GelArchive::class)->geler(($this->compte)('admin'));
+    app(ArchivesAcma::class)->transcrireDecision(AcmaInscription::query()->where('cle_source', '90EFP001|2025-2026|AUCO5')->firstOrFail(),
+        'autorise_soutenir', '12,40', false, 'PV n° 4/2026', 'PV de délibération signé du M2', ($this->compte)('scolarite_responsable'));
+
+    Livewire::test(ProfilAcademiqueVue::class, ['auditeur' => $this->lie])
+        ->assertSee('Profil synthétique (PDF)')->assertSee('Profil détaillé (PDF)')
+        ->call('telecharger', DocumentDelivre::PROFIL_DETAILLE)
+        ->assertFileDownloaded('profil-PD-'.now('Africa/Douala')->format('Y').'-000001.pdf');
 });
