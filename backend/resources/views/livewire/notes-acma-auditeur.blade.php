@@ -6,9 +6,9 @@
                 $resultats = $inscription->resultats->sortBy(fn ($r) => sprintf('%02d|%s', (int) $r->unite?->semestre, $r->unite?->code_ue));
             @endphp
             <section aria-labelledby="notes-acma-{{ $inscription->uuid }}">
-                <h3 id="notes-acma-{{ $inscription->uuid }}" class="font-semibold">
+                <h4 id="notes-acma-{{ $inscription->uuid }}" class="font-semibold">
                     {{ $inscription->annee }} · {{ $inscription->niveau }} ({{ $inscription->niveau_acma }}){{ $inscription->parcours ? ' · '.$inscription->parcours : '' }}
-                </h3>
+                </h4>
                 <p class="text-gray-600 dark:text-gray-300">
                     Décision : {{ \App\Services\Acma\ArchivesAcma::decision($inscription, $dossier->complements)['libelle'] }}
                     · Moyenne : {{ \App\Services\Acma\ArchivesAcma::moyenne($inscription, $dossier->complements) }}

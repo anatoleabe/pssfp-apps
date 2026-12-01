@@ -136,3 +136,24 @@ it('refuse un fichier sans les colonnes attendues, d\'un autre format, ou trop l
     expect(fn () => $this->import->lire(($this->classeur)($long), 'pv.xlsx'))
         ->toThrow(InvalidArgumentException::class, (string) ImportDecisionsPv::MAX_LIGNES);
 });
+
+it('prend la valeur enregistrée par Excel pour une formule, sans la recalculer', function (): void {
+    $classeur = new Spreadsheet;
+    $feuille = $classeur->getActiveSheet();
+    $feuille->fromArray([['matricule', 'decision', 'moyenne'], ['90EFP011', 'admis', null]]);
+    $feuille->setCellValue('C2', '=(12+13)/2');
+    $chemin = tempnam(sys_get_temp_dir(), 'pv').'.xlsx';
+    (new Xlsx($classeur))->save($chemin);
+
+    expect($this->import->lire($chemin, 'pv.xlsx'))->toBe([['ligne' => 2, 'matricule' => '90EFP011', 'decision' => 'admis', 'moyenne' => '12.5']]);
+});
+
+it('n\'écrit jamais deux fois la même décision, même si deux imports se croisent', function (): void {
+    $ligne = ['inscription' => ($this->inscription)('90EFP011'), 'decision' => 'admis', 'moyenne' => '12'];
+    $archives = app(ArchivesAcma::class);
+    $archives->transcrireDecisionsPv([$ligne], 'PV n° 12/2026', 'PV de délibération signé du M1 2025-2026', $this->responsable, []);
+
+    expect(fn () => $archives->transcrireDecisionsPv([$ligne], 'PV n° 12/2026', 'Second envoi du même aperçu', $this->responsable, []))
+        ->toThrow(InvalidArgumentException::class, 'relancez l\'import');
+    expect(AcmaComplement::query()->count())->toBe(2);
+});

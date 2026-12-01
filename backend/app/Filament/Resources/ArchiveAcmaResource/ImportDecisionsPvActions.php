@@ -87,8 +87,17 @@ final class ImportDecisionsPvActions
     /** Aperçu puis enregistrement : action de la page, ouverte seulement par importer(). */
     public static function confirmer(): Action
     {
-        $apercu = fn (array $arguments): ?array => ($import = self::import($arguments)) === null ? null
-            : app(ImportDecisionsPv::class)->apercu($import['annee'], $import['niveau'], $import['lignes']);
+        // Un seul calcul par requête : le contenu, le libellé et l'état du bouton lisent le même aperçu.
+        $apercus = [];
+        $apercu = function (array $arguments) use (&$apercus): ?array {
+            $jeton = (string) ($arguments['jeton'] ?? '');
+            if (! array_key_exists($jeton, $apercus)) {
+                $import = self::import($arguments);
+                $apercus[$jeton] = $import === null ? null : app(ImportDecisionsPv::class)->apercu($import['annee'], $import['niveau'], $import['lignes']);
+            }
+
+            return $apercus[$jeton];
+        };
 
         return Action::make(self::CONFIRMER)
             ->visible(fn (): bool => self::autorise())
@@ -103,6 +112,8 @@ final class ImportDecisionsPvActions
             ->action(function (array $arguments): void {
                 abort_unless(self::autorise(), 403);
                 $import = self::import($arguments);
+                // Le jeton ne sert qu'une fois : un double clic ne relance pas l'écriture.
+                Cache::forget(self::cle((string) ($arguments['jeton'] ?? '')));
                 if ($import === null) {
                     Notification::make()->warning()->title('Aperçu expiré')->body('Relancez l\'import du fichier.')->send();
 
@@ -111,11 +122,10 @@ final class ImportDecisionsPvActions
                 try {
                     $comptes = app(ImportDecisionsPv::class)->enregistrer($import['annee'], $import['niveau'], $import['lignes'], $import['reference'], $import['motif'], auth()->user());
                 } catch (InvalidArgumentException $e) {
-                    Notification::make()->danger()->title('Rien n\'a été enregistré')->body($e->getMessage())->send();
+                    Notification::make()->danger()->title('Rien n\'a été enregistré')->body($e->getMessage().' Relancez l\'import du fichier.')->send();
 
                     return;
                 }
-                Cache::forget(self::cle((string) $arguments['jeton']));
                 Notification::make()->success()->title(ucfirst(self::libelleDecisions($comptes['a_transcrire'])).' enregistrée'.($comptes['a_transcrire'] > 1 ? 's' : ''))
                     ->body($comptes['differente'] > 0 ? $comptes['differente'].' différente(s) d\'ACMA restent à arbitrer depuis la fiche de chaque dossier.' : null)
                     ->send();

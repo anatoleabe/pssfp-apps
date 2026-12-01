@@ -89,10 +89,15 @@ final class ArchivesAcma
         self::piece($reference, $motif);
 
         return DB::transaction(function () use ($lignes, $reference, $motif, $auteur, $resume): int {
+            // Verrou puis contrôle dans la transaction : deux imports simultanés (ou un import et une transcription à
+            // l'unité) n'écrivent jamais deux décisions, que l'ajout seul ne permettrait plus d'effacer.
+            $ids = array_map(fn (array $l): int => (int) $l['inscription']->id, $lignes);
+            $verrouillees = AcmaInscription::query()->whereKey($ids)->lockForUpdate()->with('dossier')->get()->keyBy('id');
+            $dejaTranscrites = AcmaComplement::query()->whereIn('inscription_id', $ids)->where('champ', 'decision')->exists();
             foreach ($lignes as $ligne) {
-                $inscription = $ligne['inscription'];
-                if ($inscription->decision !== 'non_enregistree' || $inscription->retire_de_la_source_at !== null) {
-                    throw new InvalidArgumentException('Une inscription du fichier a désormais une décision dans ACMA : relancez l\'import.');
+                $inscription = $verrouillees->get($ligne['inscription']->id);
+                if ($dejaTranscrites || $inscription === null || $inscription->decision !== 'non_enregistree' || $inscription->retire_de_la_source_at !== null) {
+                    throw new InvalidArgumentException('Une inscription du fichier a changé depuis l\'aperçu (décision transcrite ou enregistrée dans ACMA) : relancez l\'import.');
                 }
                 $valeurMoyenne = self::valeursTranscription($ligne['decision'], $ligne['moyenne'], $ligne['moyenne'] === null);
                 $dossier = $inscription->dossier;

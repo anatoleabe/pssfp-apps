@@ -32,12 +32,14 @@
             @if ($lignes !== [])
                 <div>
                     <h3 class="font-semibold">{{ $libelle }}</h3>
-                    <p class="font-mono text-xs text-gray-700 dark:text-gray-200">
-                        {{ collect($lignes)->take($limite)->map(fn (array $l): string => 'ligne '.$l['ligne'].' : '.($l['matricule'] !== '' ? $l['matricule'] : '(vide)'))->implode(' · ') }}
+                    <ul role="list" class="flex flex-wrap gap-x-4 font-mono text-xs text-gray-700 dark:text-gray-200">
+                        @foreach (array_slice($lignes, 0, $limite) as $l)
+                            <li>ligne {{ $l['ligne'] }} : {{ $l['matricule'] !== '' ? $l['matricule'] : '(vide)' }}</li>
+                        @endforeach
                         @if (count($lignes) > $limite)
-                            · … et {{ count($lignes) - $limite }} autres
+                            <li>… et {{ count($lignes) - $limite }} autres</li>
                         @endif
-                    </p>
+                    </ul>
                 </div>
             @endif
         @endforeach
@@ -45,12 +47,14 @@
         @if ($apercu['sans_ligne'] !== [])
             <div>
                 <h3 class="font-semibold">Sans décision dans ACMA et absentes du fichier</h3>
-                <p class="font-mono text-xs text-gray-700 dark:text-gray-200">
-                    {{ collect($apercu['sans_ligne'])->take($limite)->implode(' · ') }}
+                <ul role="list" class="flex flex-wrap gap-x-4 font-mono text-xs text-gray-700 dark:text-gray-200">
+                    @foreach (array_slice($apercu['sans_ligne'], 0, $limite) as $matricule)
+                        <li>{{ $matricule }}</li>
+                    @endforeach
                     @if (count($apercu['sans_ligne']) > $limite)
-                        · … et {{ count($apercu['sans_ligne']) - $limite }} autres
+                        <li>… et {{ count($apercu['sans_ligne']) - $limite }} autres</li>
                     @endif
-                </p>
+                </ul>
             </div>
         @endif
     </div>

@@ -28,6 +28,7 @@ use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
@@ -400,4 +401,18 @@ it('montre les notes d\'ACMA par année et par UE sur la fiche de l\'auditeur li
 
     $this->actingAs(($this->compte)('service_financier'));
     $this->livewire(NotesAcmaAuditeur::class, ['auditeur' => $this->lie])->assertForbidden();
+});
+
+it('ne montre l\'aperçu d\'un import qu\'à son auteur, et refuse l\'enregistrement sinon', function (): void {
+    Cache::put('acma:import-pv:'.($jeton = (string) Str::uuid()), [
+        'utilisateur' => $this->responsable->id, 'annee' => '2025-2026', 'niveau' => 'M1', 'reference' => 'PV n° 12/2026',
+        'motif' => 'PV de délibération signé du M1 2025-2026', 'lignes' => [['ligne' => 2, 'matricule' => '90EFP011', 'decision' => 'admis', 'moyenne' => '12']],
+    ], now()->addMinutes(30));
+
+    $this->actingAs(($this->compte)('admin'));
+    $this->livewire(ListArchivesAcma::class)
+        ->mountAction(ImportDecisionsPvActions::CONFIRMER, ['jeton' => $jeton])
+        ->assertSee('L\'aperçu a expiré', false)->assertDontSee('Aperçu : PV n° 12/2026')
+        ->callMountedAction()->assertNotified('Aperçu expiré');
+    expect(AcmaComplement::query()->count())->toBe(0);
 });

@@ -7,10 +7,14 @@ namespace App\Services\Acma;
 use App\Models\AcmaInscription;
 use App\Models\User;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Reader\Csv;
+use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use Throwable;
 
 /**
@@ -24,6 +28,9 @@ use Throwable;
 final class ImportDecisionsPv
 {
     public const MAX_LIGNES = 2000;
+
+    /** Colonnes lues au plus : le fichier n'en attend que trois, les autres sont ignorées. */
+    private const MAX_COLONNES = 20;
 
     /** Catégories de l'aperçu, dans l'ordre d'affichage. */
     public const CATEGORIES = [
@@ -53,28 +60,73 @@ final class ImportDecisionsPv
             'csv' => (new Csv)->setInputEncoding(Csv::GUESS_ENCODING),
             default => throw new InvalidArgumentException('Fichier attendu : Excel (.xlsx) ou CSV.'),
         };
-        $lecteur->setReadDataOnly(true);
         try {
-            $cellules = $lecteur->load($chemin)->getSheet(0)->toArray(null, true, false, false);
+            $feuille = $this->premiereFeuille($lecteur, $chemin);
+        } catch (InvalidArgumentException $e) {
+            throw $e;
         } catch (Throwable $e) {
-            report($e);
+            // Ni le message ni la trace : ceux de PhpSpreadsheet peuvent citer le contenu du fichier.
+            Log::warning('Import d\'un PV ACMA : fichier illisible', ['exception' => $e::class]);
             throw new InvalidArgumentException('Le fichier n\'a pas pu être lu : vérifiez qu\'il s\'agit bien d\'un classeur Excel ou d\'un CSV.');
         }
-        $colonnes = $this->colonnes((array) ($cellules[0] ?? []));
+        $colonnes = $this->colonnes(self::cellules($feuille, 1));
         $lignes = [];
-        foreach (array_slice($cellules, 1, null, true) as $index => $cellule) {
-            $valeur = fn (?int $colonne): string => $colonne === null ? '' : trim((string) ($cellule[$colonne] ?? ''));
-            $ligne = ['ligne' => $index + 1, 'matricule' => $valeur($colonnes['matricule']), 'decision' => $valeur($colonnes['decision']), 'moyenne' => $valeur($colonnes['moyenne'])];
-            if ($ligne['matricule'] === '' && $ligne['decision'] === '' && $ligne['moyenne'] === '') {
-                continue;
-            }
-            $lignes[] = $ligne;
-            if (count($lignes) > self::MAX_LIGNES) {
-                throw new InvalidArgumentException('Le fichier dépasse '.self::MAX_LIGNES.' lignes : découpez-le par année et par niveau.');
+        for ($n = 2, $fin = $feuille->getHighestDataRow(); $n <= $fin; $n++) {
+            $cellules = self::cellules($feuille, $n);
+            $valeur = fn (?int $colonne): string => $colonne === null ? '' : trim($cellules[$colonne] ?? '');
+            $ligne = ['ligne' => $n, 'matricule' => $valeur($colonnes['matricule']), 'decision' => $valeur($colonnes['decision']), 'moyenne' => $valeur($colonnes['moyenne'])];
+            if ($ligne['matricule'] !== '' || $ligne['decision'] !== '' || $ligne['moyenne'] !== '') {
+                $lignes[] = $ligne;
             }
         }
 
         return $lignes;
+    }
+
+    /**
+     * Première feuille seulement, bornée avant chargement (un classeur de 10 Mo peut se décompresser en centaines de
+     * Mo) : la taille annoncée est contrôlée d'abord, puis un filtre ne lit que les lignes et colonnes utiles.
+     *
+     * @throws InvalidArgumentException
+     */
+    private function premiereFeuille(Xlsx|Csv $lecteur, string $chemin): Worksheet
+    {
+        $info = $lecteur->listWorksheetInfo($chemin)[0] ?? null;
+        if ($info === null) {
+            throw new InvalidArgumentException('Le fichier ne contient aucune feuille.');
+        }
+        if ((int) $info['totalRows'] > self::MAX_LIGNES + 1) {
+            throw new InvalidArgumentException('Le fichier dépasse '.self::MAX_LIGNES.' lignes : découpez-le par année et par niveau.');
+        }
+        $lecteur->setReadDataOnly(true)->setLoadSheetsOnly((string) $info['worksheetName'])->setReadFilter(new class(self::MAX_LIGNES + 1, self::MAX_COLONNES) implements IReadFilter
+        {
+            public function __construct(private readonly int $lignes, private readonly int $colonnes) {}
+
+            public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
+            {
+                return $row <= $this->lignes && Coordinate::columnIndexFromString($columnAddress) <= $this->colonnes;
+            }
+        });
+
+        return $lecteur->load($chemin)->getSheet(0);
+    }
+
+    /**
+     * Valeurs d'une ligne, sans calcul de formule : pour une formule, la valeur qu'Excel a enregistrée dans le fichier
+     * (aucune pour un CSV, dont la cellule reste vide et la ligne illisible).
+     *
+     * @return array<int, string> par colonne, à partir de 0
+     */
+    private static function cellules(Worksheet $feuille, int $ligne): array
+    {
+        $valeurs = [];
+        for ($c = 1; $c <= self::MAX_COLONNES; $c++) {
+            $cellule = $feuille->getCellCollection()->get(Coordinate::stringFromColumnIndex($c).$ligne);
+            $valeur = $cellule === null ? null : ($cellule->isFormula() ? $cellule->getOldCalculatedValue() : $cellule->getValue());
+            $valeurs[$c - 1] = is_scalar($valeur) || $valeur instanceof \Stringable ? (string) $valeur : '';
+        }
+
+        return $valeurs;
     }
 
     /**
@@ -85,7 +137,16 @@ final class ImportDecisionsPv
      */
     public function apercu(string $annee, string $niveau, array $lignes): array
     {
-        $inscriptions = $this->inscriptions($annee, $niveau);
+        return $this->apercuSur($this->inscriptions($annee, $niveau), $lignes);
+    }
+
+    /**
+     * @param  Collection<string, AcmaInscription>  $inscriptions
+     * @param  list<array{ligne: int, matricule: string, decision: string, moyenne: string}>  $lignes
+     * @return array{lignes: list<array{ligne: int, matricule: string, categorie: string, decision: ?string, moyenne: ?string, inscription_id: ?int}>, comptes: array<string, int>, sans_ligne: list<string>}
+     */
+    private function apercuSur(Collection $inscriptions, array $lignes): array
+    {
         $occurrences = collect($lignes)->countBy(fn (array $l): string => self::matricule($l['matricule']));
         $rangees = [];
         foreach ($lignes as $ligne) {
@@ -110,8 +171,9 @@ final class ImportDecisionsPv
      */
     public function enregistrer(string $annee, string $niveau, array $lignes, string $reference, string $motif, User $auteur): array
     {
-        $apercu = $this->apercu($annee, $niveau, $lignes);
-        $parId = $this->inscriptions($annee, $niveau)->keyBy('id');
+        $inscriptions = $this->inscriptions($annee, $niveau);
+        $apercu = $this->apercuSur($inscriptions, $lignes);
+        $parId = $inscriptions->keyBy('id');
         $aEcrire = collect($apercu['lignes'])->where('categorie', 'a_transcrire')
             ->map(fn (array $l): array => ['inscription' => $parId[$l['inscription_id']], 'decision' => (string) $l['decision'], 'moyenne' => $l['moyenne']])
             ->values()->all();
