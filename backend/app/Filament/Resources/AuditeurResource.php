@@ -264,7 +264,7 @@ class AuditeurResource extends Resource
                     ]),
                 // Profil académique (spec du profil, étape 3) : administrateur et scolarité, chargé après la fiche.
                 Infolists\Components\Tabs\Tab::make('Profil académique')->icon('heroicon-o-chart-bar')
-                    ->visible(fn (): bool => (bool) auth()->user()?->can(PermissionsLmd::CONSULTER) || (bool) auth()->user()?->can(PermissionsLmd::RELEVES_PROFILS))
+                    ->visible(fn (): bool => ProfilAcademiqueVue::peutVoirProfil())
                     ->schema([
                         Infolists\Components\Livewire::make(ProfilAcademiqueVue::class, fn (Auditeur $record): array => ['auditeur' => $record])
                             ->key('profil-academique')->lazy(),

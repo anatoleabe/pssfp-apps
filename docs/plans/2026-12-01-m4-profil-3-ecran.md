@@ -7,8 +7,8 @@
 
 ## Règles d'affichage
 
-- **Accès** : la fiche visible par l'utilisateur, et `lmd.consulter` ou `lmd.releves_profils_delivrer`. Sont ainsi admis l'administrateur et la scolarité ; le point focal et l'enseignant n'y ont pas accès.
-  - Dans la fiche d'archive, on reste sur les droits de l'archive (`archives.consulter`).
+- **Accès** : un droit propre au profil, identique sur les deux fiches, parce que le profil consolide la plateforme et l'archive. Il faut `lmd.consulter` ou `lmd.releves_profils_delivrer`, plus l'accès à la fiche affichée (`view_auditeur` ou `archives.consulter`). Sont ainsi admis l'administrateur et la scolarité ; le point focal, l'enseignant et le service financier n'y ont pas accès.
+  - La règle est vérifiée au montage et à chaque nouveau rendu ; les modèles sont verrouillés (`#[Locked]`).
   - Le composant est chargé après la fiche (`lazy`), comme l'historique.
 - **En-tête** :
   - identité : nom, matricule, naissance, nationalité, 1re inscription ;

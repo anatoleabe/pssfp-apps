@@ -58,6 +58,24 @@ it('refuse le profil au point focal et à l\'enseignant', function (string $role
     Livewire::test(ProfilAcademiqueVue::class, ['auditeur' => $this->lie])->assertForbidden();
 })->with(['point_focal', 'enseignant']);
 
+it('refuse le profil à qui voit la fiche sans droit au profil, et le donne à qui ne peut que délivrer les relevés', function (): void {
+    // Le service financier voit la fiche de l'auditeur (module Scolarité) mais n'a aucun droit LMD.
+    $this->actingAs(($this->compte)('service_financier'));
+    Livewire::test(ProfilAcademiqueVue::class, ['auditeur' => $this->lie])->assertForbidden();
+    Livewire::test(ViewAuditeur::class, ['record' => $this->lie->getRouteKey()])->assertOk()->assertDontSee('Profil académique');
+
+    $delivreur = tap(User::factory()->create(['email' => 'delivreur-'.Str::random(6).'@pssfp.local']))->givePermissionTo(['view_auditeur', 'lmd.releves_profils_delivrer']);
+    $this->actingAs($delivreur);
+    Livewire::test(ProfilAcademiqueVue::class, ['auditeur' => $this->lie])->assertOk()->assertSee('Diplômes suivis');
+});
+
+it('refuse le profil d\'une fiche d\'archive sans accès à l\'archive, et répond 404 sans fiche', function (): void {
+    $this->actingAs(tap(User::factory()->create(['email' => 'lmd-'.Str::random(6).'@pssfp.local']))->givePermissionTo(['lmd.consulter']));
+
+    Livewire::test(ProfilAcademiqueVue::class, ['dossier' => AcmaDossier::query()->where('matricule', '90EFP015')->firstOrFail()])->assertForbidden();
+    Livewire::test(ProfilAcademiqueVue::class)->assertNotFound();
+});
+
 it('montre le profil d\'un ancien sans compte depuis sa fiche d\'archive, note absente comprise', function (): void {
     $this->actingAs(($this->compte)('scolarite_responsable'));
 

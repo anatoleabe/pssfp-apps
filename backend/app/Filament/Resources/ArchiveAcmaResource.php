@@ -145,7 +145,7 @@ class ArchiveAcmaResource extends Resource
                                 )) ?: '—'),
                         ]),
                 ]),
-                Infolists\Components\Tabs\Tab::make('Profil académique')->schema([
+                Infolists\Components\Tabs\Tab::make('Profil académique')->visible(fn (): bool => ProfilAcademiqueVue::peutVoirProfil())->schema([
                     Infolists\Components\Livewire::make(ProfilAcademiqueVue::class, fn (AcmaDossier $record): array => ['dossier' => $record])
                         ->key('profil-academique')->lazy(),
                 ]),

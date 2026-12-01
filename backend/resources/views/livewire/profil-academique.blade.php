@@ -13,6 +13,8 @@
         default => 'NC',
     };
     $niveau = fn (Tranche $t): string => $t->niveau.($t->optionLibelle ? ' · '.$t->optionLibelle : '');
+    // Tiret lu « non disponible » par les lecteurs d'écran (WCAG 1.3.1).
+    $absent = '<span aria-hidden="true">—</span><span class="sr-only">non disponible</span>';
     $libelleDiplome = fn ($d): string => $d->niveau === 'M1' ? 'Master 1 · tronc commun' : 'Master 2 · '.($d->optionLibelle ?? $d->option ?? 'option inconnue');
 @endphp
 <div class="space-y-6 text-sm">
@@ -32,18 +34,18 @@
 
         <section aria-labelledby="profil-diplomes">
             <h3 id="profil-diplomes" class="text-base font-semibold">Diplômes suivis</h3>
-            <ul class="mt-2 grid gap-4 sm:grid-cols-2">
+            <ul role="list" class="mt-2 grid gap-4">
                 @foreach ($profil->diplomes as $d)
                     @php $decision = $d->derniereDecision(); @endphp
                     <li class="rounded-lg border border-gray-200 p-3 dark:border-white/10">
                         <h4 class="font-semibold">{{ $libelleDiplome($d) }}</h4>
-                        <label class="mt-1 block" for="credits-{{ $d->cle }}">
+                        <label class="mt-1 block" for="profil-credits-{{ $loop->index }}">
                             {{ $d->creditsCapitalises }} crédits capitalisés sur {{ $d->creditsRequis }}
                         </label>
                         @if ($d->completeParLeJury())
                             <p class="text-gray-500 dark:text-gray-400">Dont {{ $d->creditsDesUes }} crédits d'UE validées ; complété par la décision du jury.</p>
                         @endif
-                        <progress id="credits-{{ $d->cle }}" max="{{ $d->creditsRequis }}" value="{{ min($d->creditsCapitalises, $d->creditsRequis) }}" class="w-full">
+                        <progress id="profil-credits-{{ $loop->index }}" max="{{ $d->creditsRequis }}" value="{{ min($d->creditsCapitalises, $d->creditsRequis) }}" class="w-full">
                             {{ $d->creditsCapitalises }} / {{ $d->creditsRequis }}
                         </progress>
                         <p class="text-gray-500 dark:text-gray-400">
@@ -72,15 +74,17 @@
             <p class="text-gray-500 dark:text-gray-400">Indicatif, d'après les crédits capitalisés : la décision du jury prime.</p>
             <ul class="mt-1 list-disc" style="padding-inline-start: 1.25rem">
                 <li>Passage en Master 2 : {{ $profil->eligibilites['passage_m2'] ? 'oui' : 'non' }}</li>
-                @foreach ($profil->eligibilites['soutenance'] as $cle => $oui)
-                    <li>Soutenance ({{ $cle }}) : {{ $oui ? 'oui' : 'non' }} · Diplôme : {{ ($profil->eligibilites['diplome'][$cle] ?? false) ? 'oui' : 'non' }}</li>
+                @foreach ($profil->diplomes as $d)
+                    @continue(! array_key_exists($d->cle, $profil->eligibilites['soutenance']))
+                    <li>{{ $libelleDiplome($d) }} : soutenance {{ $profil->eligibilites['soutenance'][$d->cle] ? 'oui' : 'non' }} · diplôme {{ ($profil->eligibilites['diplome'][$d->cle] ?? false) ? 'oui' : 'non' }}</li>
                 @endforeach
             </ul>
         </section>
 
         <section aria-labelledby="profil-annees">
             <h3 id="profil-annees" class="text-base font-semibold">Années d'études</h3>
-            <div class="mt-2 overflow-x-auto">
+            {{-- Zone défilante atteignable au clavier (WCAG 2.1.1) quand le tableau dépasse la largeur. --}}
+            <div class="mt-2 overflow-x-auto" tabindex="0" role="region" aria-labelledby="profil-annees">
                 <table class="w-full text-start">
                     <caption class="sr-only">Résultats par année, niveau et option</caption>
                     <thead>
@@ -103,17 +107,18 @@
                                 <td class="py-1 pe-3">{{ $niveau($t) }}</td>
                                 <td class="py-1 pe-3 text-end tabular-nums">{{ $valeur($t->moyenne) }}</td>
                                 <td class="py-1 pe-3 text-end tabular-nums">{{ $valeur($t->mgp) }}</td>
-                                <td class="py-1 pe-3 text-end tabular-nums">{{ $t->creditsAcquis ?? '—' }}</td>
-                                <td class="py-1 pe-3">{{ $t->mention ?? '—' }}</td>
+                                <td class="py-1 pe-3 text-end tabular-nums">{!! $t->creditsAcquis ?? $absent !!}</td>
+                                <td class="py-1 pe-3">{!! $t->mention !== null ? e($t->mention) : $absent !!}</td>
                                 <td class="py-1 pe-3">
                                     {{ $t->decisionLibelle ?? 'non enregistrée' }}
                                     @if ($t->statut === Tranche::PROVISOIRE)
-                                        <x-filament::badge color="warning" class="ms-1 inline-flex">Provisoire</x-filament::badge>
+                                        {{-- Gris : le badge « warning » d'origine n'atteint pas 4,5:1 en mode clair (WCAG 1.4.3) ; le mot porte le sens. --}}
+                                        <x-filament::badge color="gray" class="ms-1 inline-flex">Provisoire</x-filament::badge>
                                     @elseif ($t->statut === Tranche::SANS_DECISION)
                                         <x-filament::badge color="gray" class="ms-1 inline-flex">Sans décision</x-filament::badge>
                                     @endif
                                 </td>
-                                <td class="py-1 pe-3 text-end tabular-nums">{{ $t->rang ?? '—' }}</td>
+                                <td class="py-1 pe-3 text-end tabular-nums">{!! $t->rang ?? $absent !!}</td>
                                 <td class="py-1">{{ $t->source === Tranche::PLATEFORME ? 'Plateforme' : 'Archive ACMA' }}</td>
                             </tr>
                         @endforeach
@@ -126,7 +131,7 @@
         <h3 id="profil-details" class="text-base font-semibold">Détail par année</h3>
         @foreach ($profil->tranches as $t)
                 <details>
-                    <summary class="cursor-pointer font-semibold">{{ $t->annee }} · {{ $niveau($t) }}</summary>
+                    <summary id="profil-annee-{{ $loop->index }}" class="cursor-pointer font-semibold">{{ $t->annee }} · {{ $niveau($t) }}</summary>
                     <p class="mt-1 text-gray-500 dark:text-gray-400">{{ $t->provenance }}.</p>
                     @foreach ($t->signalements as $s)
                         <p class="mt-1 font-semibold">À noter : {{ $s }}</p>
@@ -141,7 +146,7 @@
                     @if ($t->ues === [])
                         <p class="mt-1 text-gray-500 dark:text-gray-400">Aucune note disponible pour cette année.</p>
                     @else
-                        <div class="mt-2 overflow-x-auto">
+                        <div class="mt-2 overflow-x-auto" tabindex="0" role="region" aria-labelledby="profil-annee-{{ $loop->index }}">
                             <table class="w-full text-start">
                                 <caption class="sr-only">Unités d'enseignement, {{ $t->annee }} {{ $niveau($t) }}</caption>
                                 <thead>
@@ -159,11 +164,11 @@
                                 <tbody>
                                     @foreach ($t->ues as $u)
                                         <tr class="border-b border-gray-100 dark:border-white/5">
-                                            <td class="py-1 pe-3 font-mono">{{ $u->code }}</td>
-                                            <td class="py-1 pe-3">{{ $u->intitule }}@if ($u->intituleEn) <span class="text-gray-500 dark:text-gray-400">({{ $u->intituleEn }})</span>@endif</td>
-                                            <td class="py-1 pe-3 text-end tabular-nums">{{ $u->credits ?? '—' }}</td>
+                                            <th scope="row" class="py-1 pe-3 text-start font-mono font-normal">{{ $u->code }}</th>
+                                            <td class="py-1 pe-3">{{ $u->intitule }}@if ($u->intituleEn) <span lang="en" class="text-gray-500 dark:text-gray-400">({{ $u->intituleEn }})</span>@endif</td>
+                                            <td class="py-1 pe-3 text-end tabular-nums">{!! $u->credits ?? $absent !!}</td>
                                             <td class="py-1 pe-3 text-end tabular-nums">{{ $note($u->note) }}</td>
-                                            <td class="py-1 pe-3">{{ $u->grade ?? '—' }}</td>
+                                            <td class="py-1 pe-3">{!! $u->grade !== null ? e($u->grade) : $absent !!}</td>
                                             <td class="py-1 pe-3">{{ $u->semestre }}</td>
                                             <td class="py-1 pe-3">{{ $u->session }}</td>
                                             <td class="py-1">{{ $validation($u) }}</td>
