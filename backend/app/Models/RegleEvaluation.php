@@ -162,6 +162,17 @@ class RegleEvaluation extends Model
         return self::query()->firstOrCreate(['annee_academique' => $annee], self::valeursParDefaut($annee));
     }
 
+    /**
+     * Grade d'une note dans la grille nationale (D1), sans règle d'année : pour les années reprises d'ACMA, dont les
+     * lettres imprimées étaient décalées (spec du profil académique, P1).
+     *
+     * @return array{grade: string, appreciation: string, points: float}|null
+     */
+    public static function gradeNational(float $note): ?array
+    {
+        return (new self(['grille_grades' => self::GRILLE_GRADES]))->grade($note);
+    }
+
     /** @return array{grade: string, appreciation: string, points: float}|null */
     public function grade(float $note): ?array
     {

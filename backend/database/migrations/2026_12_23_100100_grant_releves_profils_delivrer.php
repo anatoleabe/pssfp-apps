@@ -8,14 +8,14 @@ use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
- * Lot 15e (spec module-4-lot15e-releves-acma, §5.4) : délivrer les relevés de notes d'après l'archive ACMA, réservé
- * à l'administrateur (décision du chef de projet du 01/12/2026 : « seul l'administrateur produit les relevés »).
- * Sans relancer RolePermissionSeeder en prod. Liste figée.
+ * Profil académique, étape 1 (spec module-4-profil-academique, P2) : une seule permission pour délivrer les relevés de
+ * notes et les profils académiques, de la plateforme comme de l'archive ACMA. Par défaut l'administrateur seul ;
+ * l'administrateur peut l'accorder à la scolarité depuis l'écran des rôles. Sans relancer RolePermissionSeeder en prod.
  */
 return new class extends Migration
 {
     private const DROITS = [
-        'archives.documents_delivrer' => ['super_admin', 'admin'],
+        'lmd.releves_profils_delivrer' => ['super_admin', 'admin'],
     ];
 
     public function up(): void

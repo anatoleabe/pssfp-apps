@@ -11,6 +11,8 @@ use App\Models\Auditeur;
 use App\Models\BaremeScolarite;
 use App\Models\DocumentDelivre;
 use App\Models\InscriptionAnnuelle;
+use App\Models\RegleEvaluation;
+use App\Models\Role;
 use App\Models\User;
 use App\Models\Versement;
 use App\Services\Acma\ArchivesAcma;
@@ -27,6 +29,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Spatie\Permission\PermissionRegistrar;
 use Tests\Support\Acma\TransitAcma;
 
 uses()->group('acma');
@@ -79,12 +82,13 @@ it('délivre un relevé numéroté, scellé, au format officiel, et rend le mêm
         ->and($donnees['source_decision'])->toBe('décision enregistrée dans ACMA')
         ->and($donnees['naissance'])->toStartWith('12/03/1985')
         ->and($donnees['ues'])->toHaveCount(2)
-        ->and(array_keys($donnees['ues'][0]))->toBe(['semestre', 'code', 'intitule', 'credits', 'note', 'session', 'acquise'])
+        ->and(array_keys($donnees['ues'][0]))->toBe(['semestre', 'code', 'intitule', 'intitule_en', 'credits', 'note', 'session', 'acquise'])
         ->and($this->service->obtenir($inscription, $this->admin)->id)->toBe($document->id);
     // Même rendu que le relevé officiel, sans grade ni mention (Q12).
-    $html = view('pdf.lmd.releve-historique', [...$donnees, 'numero' => $document->numero, 'code' => 'X', 'url' => 'u', 'qr' => '', 'edite_le' => now()])->render();
-    expect($html)->toContain('Le Chef de la scolarité')->toContain('Établi d\'après les archives du logiciel ACMA')
-        ->not->toContain('<th>Grade</th>')->not->toContain('<th>Mention</th>')->not->toContain('MGP / 4');
+    $html = view('pdf.lmd.releve-historique', ['releve' => $donnees['releve'], 'numero' => $document->numero, 'code' => 'X', 'url' => 'u', 'qr' => '', 'edite_le' => now()])->render();
+    expect($html)->toContain('Le Chef de la scolarité')->toContain(e('Établi d\'après les archives du logiciel ACMA'))
+        ->toContain('RELEVÉ DE NOTES')->toContain('MASTER EN FINANCES PUBLIQUES')->toContain('Spécialité')
+        ->toContain('Il n\'est délivré qu\'un seul exemplaire');
 
     $this->getJson('/v1/documents/verification/'.$document->code_verification)->assertOk()
         ->assertJsonPath('data.libelle', 'Relevé de notes (archives)')->assertJsonPath('data.numero', 'RH-2024-000001')
@@ -218,4 +222,36 @@ it('ne rend plus un relevé déjà délivré si l\'auditeur est passé en retard
     expect(fn () => $this->service->obtenir($inscription, $this->admin))->toThrow(InvalidArgumentException::class, 'en retard');
     app(DocumentsOfficiels::class)->leverRestriction($courante, 'Échéancier signé le 01/12/2026', ($this->compte)('admin'));
     expect($this->service->obtenir($inscription, $this->admin)->id)->toBe($document->id);
+});
+
+it('calcule grades, moyenne pondérée et mention selon la grille nationale, et la décision par UE', function (): void {
+    ($this->geler)();
+    $donnees = $this->service->donnees(($this->inscription)('90EFP001|2024-2025|FPTC4'));
+    $releve = $donnees['releve'];
+    $attendu = fn (float $note): string => RegleEvaluation::gradeNational($note)['grade'];
+
+    foreach ($releve['ues'] as $i => $ue) {
+        expect($ue['grade'])->toBe($attendu($donnees['ues'][$i]['note']))
+            ->and($ue['dec'])->toBe($donnees['ues'][$i]['acquise'] ? 'CA' : 'NC');
+    }
+    $acquises = array_filter($donnees['ues'], fn (array $u): bool => $u['acquise']);
+    $mgp = array_sum(array_map(fn (array $u): float => RegleEvaluation::gradeNational($u['note'])['points'] * $u['credits'], $acquises))
+        / array_sum(array_column($acquises, 'credits'));
+    expect($releve['totaux']['mgp'])->toBe(round($mgp, 2))
+        ->and($releve['totaux']['mention'])->toBe(RegleEvaluation::gradeNational(13.5)['appreciation'])
+        ->and($releve['identite']['niveau'])->toBe('1')
+        ->and($releve['identite']['specialite'])->toBe('TC')
+        ->and(RegleEvaluation::gradeNational(12.0)['grade'])->toBe('B-')
+        ->and(RegleEvaluation::gradeNational(16.45)['grade'])->toBe('A');
+});
+
+it('laisse l\'administrateur accorder la délivrance à la scolarité depuis les rôles', function (): void {
+    ($this->geler)();
+    $inscription = ($this->inscription)('90EFP001|2024-2025|FPTC4');
+    expect(fn () => $this->service->obtenir($inscription, $this->responsable))->toThrow(AuthorizationException::class);
+
+    Role::findByName('scolarite_responsable', 'web')->givePermissionTo(DocumentsHistoriques::PERMISSION);
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+    expect($this->service->obtenir($inscription, $this->responsable->fresh())->numero)->toBe('RH-2024-000001');
 });

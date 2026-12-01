@@ -9,8 +9,11 @@ use App\Models\AcmaDossier;
 use App\Models\AcmaInscription;
 use App\Models\AcmaResultatUe;
 use App\Models\DocumentDelivre;
+use App\Models\RegleEvaluation;
 use App\Models\User;
 use App\Services\Lmd\DocumentsOfficiels;
+use App\Services\Lmd\PermissionsLmd;
+use App\Services\Lmd\PresentationReleve;
 use App\Services\Lmd\SceauDocuments;
 use App\Support\Journaux;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -30,7 +33,7 @@ use SimpleSoftwareIO\QrCode\Facades\QrCode;
  */
 final class DocumentsHistoriques
 {
-    public const PERMISSION = 'archives.documents_delivrer';
+    public const PERMISSION = PermissionsLmd::RELEVES_PROFILS;
 
     public function __construct(private readonly SceauDocuments $sceau, private readonly DocumentsOfficiels $officiels) {}
 
@@ -110,7 +113,7 @@ final class DocumentsHistoriques
     /**
      * Contenu du relevé, préalables contrôlés.
      *
-     * @return array{dossier: AcmaDossier, inscription: AcmaInscription, naissance: string, ues: list<array{semestre: string, code: string, intitule: string, credits: ?int, note: ?float, session: string, acquise: bool}>, credits_acquis: ?int, credits_programme: ?int, moyenne: ?float, decision: string, source_decision: string, reprise_le: string}
+     * @return array{dossier: AcmaDossier, inscription: AcmaInscription, naissance: string, ues: list<array{semestre: string, code: string, intitule: string, intitule_en: ?string, credits: ?int, note: ?float, session: string, acquise: bool}>, credits_acquis: ?int, credits_programme: ?int, moyenne: ?float, mgp: ?float, mention: ?string, decision: string, source_decision: string, reprise_le: string, releve: array<string, mixed>}
      *
      * @throws InvalidArgumentException
      */
@@ -120,7 +123,7 @@ final class DocumentsHistoriques
     }
 
     /**
-     * @return array{dossier: AcmaDossier, inscription: AcmaInscription, naissance: string, ues: list<array{semestre: string, code: string, intitule: string, credits: ?int, note: ?float, session: string, acquise: bool}>, credits_acquis: ?int, credits_programme: ?int, moyenne: ?float, decision: string, source_decision: string, reprise_le: string}
+     * @return array{dossier: AcmaDossier, inscription: AcmaInscription, naissance: string, ues: list<array{semestre: string, code: string, intitule: string, intitule_en: ?string, credits: ?int, note: ?float, session: string, acquise: bool}>, credits_acquis: ?int, credits_programme: ?int, moyenne: ?float, mgp: ?float, mention: ?string, decision: string, source_decision: string, reprise_le: string, releve: array<string, mixed>}
      *
      * @throws InvalidArgumentException
      */
@@ -142,22 +145,46 @@ final class DocumentsHistoriques
         if ($enConflit->isNotEmpty()) {
             throw new InvalidArgumentException('Des notes sont en conflit (fiches fusionnées) : retenez une note par UE depuis la fiche d\'archive.');
         }
-        $naissance = self::naissance($dossier);
+        [$neLe, $lieu] = self::naissance($dossier);
         $decision = ArchivesAcma::decision($inscription, $dossier->complements);
         if (! in_array($decision['code'], ['admis', 'non_admis'], true)) {
             throw new InvalidArgumentException('Aucune décision pour '.$inscription->annee.' '.$inscription->niveau.' : transcrivez celle du PV signé.');
         }
         $this->enRegle($dossier);
 
+        $ues = self::ues($resultats, $retenus);
+        $moyenne = self::moyenne($inscription, $dossier->complements);
+        $libelleDecision = $decision['code'] === 'admis' ? 'Admis' : 'Non admis';
+        $source = self::sourceDecision($inscription, $dossier->complements);
+        $repriseLe = CarbonImmutable::parse($gel->fin_at ?? $gel->gelee_at)->timezone('Africa/Douala')->format('d/m/Y');
+        $creditsAcquis = $inscription->credits_acquis === null ? null : (int) $inscription->credits_acquis;
+        $creditsProgramme = $inscription->credits_programme === null ? null : (int) $inscription->credits_programme;
+        // Grille nationale (P1) : grade de chaque UE, MGP sur les UE acquises pondérée par leurs crédits (comme
+        // CalculScenario), mention d'après la moyenne quand l'année est admise.
+        $acquises = array_filter($ues, fn (array $u): bool => $u['acquise'] && $u['note'] !== null && (int) $u['credits'] > 0);
+        $creditsNotes = array_sum(array_map(fn (array $u): int => (int) $u['credits'], $acquises));
+        $mgp = $creditsNotes === 0 ? null
+            : round(array_sum(array_map(fn (array $u): float => (RegleEvaluation::gradeNational((float) $u['note'])['points'] ?? 0.0) * (int) $u['credits'], $acquises)) / $creditsNotes, 2);
+        $mention = $decision['code'] === 'admis' && $moyenne !== null ? (RegleEvaluation::gradeNational($moyenne)['appreciation'] ?? null) : null;
+
         return [
-            'dossier' => $dossier, 'inscription' => $inscription, 'naissance' => $naissance,
-            'ues' => self::ues($resultats, $retenus),
-            'credits_acquis' => $inscription->credits_acquis === null ? null : (int) $inscription->credits_acquis,
-            'credits_programme' => $inscription->credits_programme === null ? null : (int) $inscription->credits_programme,
-            'moyenne' => self::moyenne($inscription, $dossier->complements),
-            'decision' => $decision['code'] === 'admis' ? 'Admis' : 'Non admis',
-            'source_decision' => self::sourceDecision($inscription, $dossier->complements),
-            'reprise_le' => CarbonImmutable::parse($gel->fin_at ?? $gel->gelee_at)->timezone('Africa/Douala')->format('d/m/Y'),
+            'dossier' => $dossier, 'inscription' => $inscription, 'naissance' => $neLe.($lieu !== null ? ' à '.$lieu : ''),
+            'ues' => $ues, 'credits_acquis' => $creditsAcquis, 'credits_programme' => $creditsProgramme,
+            'moyenne' => $moyenne, 'mgp' => $mgp, 'mention' => $mention,
+            'decision' => $libelleDecision, 'source_decision' => $source, 'reprise_le' => $repriseLe,
+            'releve' => [
+                'titre' => 'Relevé de notes', 'annee' => (string) $inscription->annee,
+                'identite' => PresentationReleve::identite(mb_strtoupper((string) $dossier->nom_complet), $neLe, $lieu, $dossier->nationalite,
+                    $dossier->matricule, (string) $inscription->niveau, PresentationReleve::specialite($inscription->parcours, (string) $inscription->niveau)),
+                'ues' => array_map(fn (array $u): array => [
+                    'code' => $u['code'], 'intitule' => $u['intitule'], 'intitule_en' => $u['intitule_en'], 'credits' => $u['credits'],
+                    'note' => $u['note'], 'grade' => $u['note'] === null ? null : (RegleEvaluation::gradeNational($u['note'])['grade'] ?? null),
+                    'sem_ses' => $u['semestre'].($u['session'] === 'Rattrapage' ? ' · R' : ''), 'dec' => $u['acquise'] ? 'CA' : 'NC',
+                ], $ues),
+                'totaux' => ['credits' => $creditsAcquis === null ? '—' : $creditsAcquis.($creditsProgramme ? ' / '.$creditsProgramme : ''),
+                    'moyenne' => $moyenne, 'mgp' => $mgp, 'mention' => $mention, 'decision' => $libelleDecision],
+                'source' => 'Établi d\'après les archives du logiciel ACMA (reprise du '.$repriseLe.'). Décision : '.$source.'.',
+            ],
         ];
     }
 
@@ -169,8 +196,12 @@ final class DocumentsHistoriques
         }
     }
 
-    /** Date et lieu de naissance sûrs : complément, sinon date complète d'ACMA ni « vers » ni « à vérifier ». */
-    private static function naissance(AcmaDossier $dossier): string
+    /**
+     * Date et lieu de naissance sûrs : complément, sinon date complète d'ACMA ni « vers » ni « à vérifier ».
+     *
+     * @return array{0: string, 1: ?string} date, lieu
+     */
+    private static function naissance(AcmaDossier $dossier): array
     {
         $complement = $dossier->complements->where('champ', 'date_naissance')->sortByDesc('id')->first();
         $date = $complement !== null ? CarbonImmutable::parse($complement->valeur)
@@ -179,7 +210,7 @@ final class DocumentsHistoriques
             throw new InvalidArgumentException('Date de naissance incertaine dans ACMA : complétez-la d\'après le dossier papier depuis la fiche d\'archive.');
         }
 
-        return $date->format('d/m/Y').(filled($dossier->lieu_naissance) ? ' à '.$dossier->lieu_naissance : '');
+        return [$date->format('d/m/Y'), filled($dossier->lieu_naissance) ? (string) $dossier->lieu_naissance : null];
     }
 
     /** R6 : un auditeur de la plateforme non en règle n'a pas son relevé, sauf levée de restriction. */
@@ -194,7 +225,7 @@ final class DocumentsHistoriques
     /**
      * @param  Collection<int, AcmaResultatUe>  $resultats
      * @param  list<int>  $retenus  résultats retenus en cas de conflit
-     * @return list<array{semestre: string, code: string, intitule: string, credits: ?int, note: ?float, session: string, acquise: bool}>
+     * @return list<array{semestre: string, code: string, intitule: string, intitule_en: ?string, credits: ?int, note: ?float, session: string, acquise: bool}>
      */
     private static function ues(Collection $resultats, array $retenus): array
     {
@@ -205,6 +236,7 @@ final class DocumentsHistoriques
                 'semestre' => $r->unite?->semestre ? 'S'.$r->unite->semestre : '—',
                 'code' => (string) ($r->unite?->code_ue ?? '—'),
                 'intitule' => (string) ($r->unite?->intitule_fr ?? '—'),
+                'intitule_en' => filled($r->unite?->intitule_en) ? (string) $r->unite->intitule_en : null,
                 'credits' => $r->credits === null ? null : (int) $r->credits,
                 'note' => $r->moyenne === null ? null : (float) $r->moyenne,
                 'session' => $r->session === 'rattrapage' ? 'Rattrapage' : 'Normale',
@@ -241,7 +273,7 @@ final class DocumentsHistoriques
         $url = config('pssfp.candidature_app_url').'/verifier/'.$code;
 
         return Pdf::loadView('pdf.lmd.releve-historique', [
-            ...$donnees, 'numero' => $numero, 'code' => $code, 'url' => $url,
+            'releve' => $donnees['releve'], 'numero' => $numero, 'code' => $code, 'url' => $url,
             'qr' => 'data:image/svg+xml;base64,'.base64_encode((string) QrCode::format('svg')->size(110)->margin(0)->generate($url)),
             'edite_le' => now('Africa/Douala'),
         ])->setPaper('a4', 'portrait')->output();
