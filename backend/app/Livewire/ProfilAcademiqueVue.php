@@ -71,6 +71,8 @@ final class ProfilAcademiqueVue extends Component
         try {
             $document = app(DocumentsProfil::class)->obtenir($type, $this->auditeur ?? $this->dossier, auth()->user());
             $pdf = app(DocumentsOfficiels::class)->contenu($document);
+            activity('lmd')->causedBy(auth()->user())->performedOn($document)->event('document_consulte')
+                ->withProperties(['numero' => $document->numero])->log('Profil académique téléchargé depuis l\'onglet');
         } catch (InvalidArgumentException|AuthorizationException $e) {
             Notification::make()->danger()->title('Profil indisponible')->body($e->getMessage())->send();
 

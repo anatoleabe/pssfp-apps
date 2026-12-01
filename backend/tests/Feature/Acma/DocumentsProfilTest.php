@@ -75,7 +75,7 @@ it('délivre un profil synthétique scellé, vérifiable sans note, et rend le m
         ->assertJsonMissingPath('data.matricule')->assertJsonMissingPath('data.moyenne');
 });
 
-it('délivre une nouvelle édition quand les données changent, l\'ancienne restant authentique', function (): void {
+it('délivre une nouvelle édition quand les données changent, qui remplace l\'ancienne, révoquée mais vérifiable', function (): void {
     ($this->geler)();
     app(ArchivesAcma::class)->transcrireDecision(($this->m2)(), 'autorise_soutenir', '12,40', false, 'PV n° 4/2026', 'PV de délibération signé du M2', $this->responsable);
     $premier = $this->service->obtenir(DocumentDelivre::PROFIL_SYNTHETIQUE, $this->lie, $this->admin);
@@ -85,7 +85,11 @@ it('délivre une nouvelle édition quand les données changent, l\'ancienne rest
 
     expect($second->numero)->toBe('PS-'.$this->annee.'-000002')
         ->and($second->empreinte_donnees)->not->toBe($premier->empreinte_donnees)
-        ->and($premier->refresh()->estRevoque())->toBeFalse();
+        ->and($premier->refresh()->estRevoque())->toBeTrue()
+        ->and($premier->revoque_motif)->toBe('Remplacée par l\'édition PS-'.$this->annee.'-000002 (données mises à jour).');
+    // L'ancienne reste vérifiable, comme révoquée ; une seule édition en vigueur.
+    $this->getJson('/v1/documents/verification/'.$premier->code_verification)->assertOk()->assertJsonPath('data.statut', 'revoque');
+    expect(DocumentDelivre::query()->where('type', DocumentDelivre::PROFIL_SYNTHETIQUE)->whereNull('revoque_at')->pluck('id')->all())->toBe([$second->id]);
 });
 
 it('compose le profil détaillé d\'une synthèse et d\'une page par année décidée, sans rang', function (): void {
@@ -128,5 +132,30 @@ it('réserve la délivrance au droit « relevés et profils » et la base refuse
     expect(fn () => DB::transaction(fn () => DocumentDelivre::query()->create([
         'type' => DocumentDelivre::PROFIL_SYNTHETIQUE, 'numero' => 'PS-X', 'code_verification' => 'ABCDEFGHIJKL', 'titulaire' => 'X',
         'chemin' => 'x.pdf', 'sha256' => str_repeat('0', 64), 'empreinte_donnees' => str_repeat('0', 64), 'delivre_par' => $this->admin->id,
+    ])))->toThrow(QueryException::class);
+});
+
+it('refuse le profil d\'un auditeur sorti de la formation, comme le relevé', function (): void {
+    ($this->geler)();
+    app(ArchivesAcma::class)->transcrireDecision(($this->m2)(), 'autorise_soutenir', '12,40', false, 'PV n° 4/2026', 'PV de délibération signé du M2', $this->responsable);
+    $this->lie->forceFill(['statut' => Auditeur::STATUT_EXCLU])->save();
+
+    expect($this->service->indisponibilite($this->lie->refresh()))->toBe('Aucun document n\'est délivré à un auditeur sorti de la formation (abandon ou exclusion).');
+});
+
+it('remplace le profil délivré au dossier d\'archive avant son lien, et la base refuse deux éditions en vigueur', function (): void {
+    ($this->geler)();
+    $dossier = AcmaDossier::query()->where('matricule', '90EFP014')->firstOrFail();
+    $ancien = $this->service->obtenir(DocumentDelivre::PROFIL_SYNTHETIQUE, $dossier, $this->admin);
+    $auditeur = Auditeur::factory()->create();
+    app(ArchivesAcma::class)->arbitrer($dossier, 'lie', $auditeur, 'Même personne d\'après le dossier papier', $this->admin);
+
+    $nouveau = $this->service->obtenir(DocumentDelivre::PROFIL_SYNTHETIQUE, $auditeur->refresh(), $this->admin);
+
+    expect([$nouveau->auditeur_id, $nouveau->acma_dossier_id])->toBe([$auditeur->id, null])
+        ->and($ancien->refresh()->estRevoque())->toBeTrue();
+    expect(fn () => DB::transaction(fn () => DocumentDelivre::query()->create([
+        'type' => DocumentDelivre::PROFIL_SYNTHETIQUE, 'numero' => 'PS-DOUBLON', 'code_verification' => 'ABCDEFGHIJKM', 'titulaire' => 'X',
+        'auditeur_id' => $auditeur->id, 'chemin' => 'x.pdf', 'sha256' => str_repeat('0', 64), 'empreinte_donnees' => str_repeat('a', 64), 'delivre_par' => $this->admin->id,
     ])))->toThrow(QueryException::class);
 });

@@ -24,7 +24,8 @@ use SimpleSoftwareIO\QrCode\Facades\QrCode;
 /**
  * Profils académiques délivrés (spec du profil académique, étape 4) : synthétique (PS-) et détaillé (PD-), scellés comme
  * les relevés. Seules les décisions de jury définitives y figurent ; jamais le rang (P6). Un profil en vigueur aux
- * mêmes données est rendu tel quel ; des données nouvelles donnent une nouvelle édition, l'ancienne restant vérifiable.
+ * mêmes données est rendu tel quel ; des données nouvelles donnent une nouvelle édition, qui révoque la précédente
+ * (« remplacée par… ») : une seule édition en vigueur par type et par titulaire, la base y veille.
  */
 final class DocumentsProfil
 {
@@ -71,18 +72,27 @@ final class DocumentsProfil
             $cle = $titulaire instanceof Auditeur ? 'a'.$titulaire->id : 'd'.$titulaire->id;
             DB::select('SELECT pg_advisory_xact_lock(?)', [crc32('profil_'.$type.'_'.$cle)]);
             $donnees = $this->donnees($titulaire);
-            $empreinte = hash('sha256', (string) json_encode($donnees));
+            $empreinte = hash('sha256', json_encode($donnees, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
             $proprietaire = $titulaire instanceof Auditeur ? ['auditeur_id' => $titulaire->id] : ['acma_dossier_id' => $titulaire->id];
-            $existant = DocumentDelivre::query()->where('type', $type)->where($proprietaire)
-                ->where('empreinte_donnees', $empreinte)->whereNull('revoque_at')->latest('id')->first();
-            if ($existant !== null) {
-                return $existant;
+            // Éditions en vigueur, y compris celle délivrée à un dossier d'archive avant son lien avec l'auditeur.
+            $enVigueur = DocumentDelivre::query()->where('type', $type)->whereNull('revoque_at')
+                ->where(fn ($q) => $titulaire instanceof Auditeur
+                    ? $q->where('auditeur_id', $titulaire->id)->orWhereIn('acma_dossier_id', AcmaDossier::query()->where('auditeur_id', $titulaire->id)->select('id'))
+                    : $q->where('acma_dossier_id', $titulaire->id))
+                ->lockForUpdate()->get();
+            $identique = $enVigueur->firstWhere('empreinte_donnees', $empreinte);
+            if ($identique !== null) {
+                return $identique;
             }
 
             $annee = (int) now('Africa/Douala')->format('Y');
             $numero = $this->sceau->numero(DocumentDelivre::PREFIXES[$type], $annee, 'document_'.$type.'_'.$annee);
             $code = $this->sceau->code();
             $fichier = $this->sceau->conserver($this->pdf($type, $donnees, $numero, $code), 'Le profil n\'a pas pu être enregistré : réessayez dans quelques minutes.');
+            // Les données ont changé : l'édition précédente est remplacée, elle reste vérifiable comme révoquée.
+            foreach ($enVigueur as $ancienne) {
+                $this->officiels->revoquer($ancienne, 'Remplacée par l\'édition '.$numero.' (données mises à jour).', null);
+            }
             $document = DocumentDelivre::query()->create([
                 'type' => $type, 'numero' => $numero, 'code_verification' => $code, ...$proprietaire,
                 'titulaire' => mb_substr($donnees['identite']['nom'], 0, 255), 'chemin' => $fichier['chemin'], 'sha256' => $fichier['sha256'],
@@ -115,6 +125,9 @@ final class DocumentsProfil
         if ($titulaire instanceof Auditeur) {
             if ($identite['naissance'] === null) {
                 throw new InvalidArgumentException('Date de naissance absente du dossier : complétez-la avant de délivrer le profil.');
+            }
+            if (in_array($titulaire->statut, Auditeur::STATUTS_SORTIS, true)) {
+                throw new InvalidArgumentException('Aucun document n\'est délivré à un auditeur sorti de la formation (abandon ou exclusion).');
             }
             $this->enRegle($titulaire);
         } else {
