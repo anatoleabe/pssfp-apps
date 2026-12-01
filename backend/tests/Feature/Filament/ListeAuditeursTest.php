@@ -62,6 +62,14 @@ beforeEach(function (): void {
         });
     });
     Storage::fake(CandidatureObjectStorage::DISK);
+    $this->inscrit = function (string $annee, string $niveau): Auditeur {
+        $bareme = BaremeScolarite::query()->firstOrCreate(['annee_academique' => $annee, 'niveau' => $niveau],
+            ['montant_inscription' => 135000, 'montant_tranche1' => 500000, 'montant_tranche2' => 500000]);
+        $auditeur = Auditeur::factory()->campagneCommune()->create();
+        InscriptionAnnuelle::factory()->create(['auditeur_id' => $auditeur->id, 'bareme_id' => $bareme->id]);
+
+        return $auditeur;
+    };
     $this->saisie = fn (array $champs = []): array => $champs + [
         'montant' => 185000, 'date_versement' => '2026-11-02', 'mode' => 'cremincam_agence', 'reference' => 'BOR-'.Str::random(6), 'payeur' => 'auditeur',
     ];
@@ -162,6 +170,70 @@ it('range les auditeurs par inscription de l\'année en cours : par niveau, et l
         ->set('activeTab', ListAuditeurs::ONGLET_NON_INSCRITS)
         ->assertCanSeeTableRecords([$ancien])->assertCanNotSeeTableRecords([$this->fiche, $m2])
         ->assertSee('Non inscrits en 2026-2027');
+});
+
+it('choisit l\'année en cours par défaut et propose les années des inscriptions, puis toutes', function (): void {
+    config()->set('scolarite.annee_en_cours', '2026-2027');
+    ($this->inscrit)('2025-2026', 'M1');
+    $this->actingAs(($this->compte)('scolarite_agent'));
+
+    $this->livewire(ListAuditeurs::class)->assertSet('annee', '2026-2027')
+        ->assertSee('Année académique')->assertSeeHtml('<option value="2025-2026">2025-2026</option>')->assertSee('Toutes les années');
+    expect(ListAuditeurs::optionsAnnees())->toBe(['2026-2027' => '2026-2027', '2025-2026' => '2025-2026', 'toutes' => 'Toutes les années']);
+});
+
+it('range par l\'année choisie : tous les inscrits, les niveaux et les non-inscrits', function (): void {
+    config()->set('scolarite.annee_en_cours', '2026-2027');
+    $m2 = ($this->inscrit)('2026-2027', 'M2');
+    $ancien = ($this->inscrit)('2025-2026', 'M1');
+    $this->actingAs(($this->compte)('scolarite_agent'));
+
+    $this->livewire(ListAuditeurs::class)
+        ->assertCanSeeTableRecords([$this->fiche, $m2])->assertCanNotSeeTableRecords([$ancien])
+        ->set('annee', '2025-2026')
+        ->assertCanSeeTableRecords([$ancien])->assertCanNotSeeTableRecords([$this->fiche, $m2])
+        ->set('activeTab', 'm1')
+        ->assertCanSeeTableRecords([$ancien])->assertCanNotSeeTableRecords([$this->fiche])
+        ->set('activeTab', ListAuditeurs::ONGLET_NON_INSCRITS)
+        ->assertCanSeeTableRecords([$this->fiche, $m2])->assertCanNotSeeTableRecords([$ancien])
+        ->assertSee('Non inscrits en 2025-2026');
+});
+
+it('montre tout le monde avec « Toutes les années », sans onglet des non-inscrits', function (): void {
+    config()->set('scolarite.annee_en_cours', '2026-2027');
+    $m2 = ($this->inscrit)('2026-2027', 'M2');
+    $ancien = ($this->inscrit)('2025-2026', 'M1');
+    $sansInscription = Auditeur::factory()->campagneCommune()->create();
+    $this->actingAs(($this->compte)('scolarite_agent'));
+
+    $this->livewire(ListAuditeurs::class)
+        ->set('activeTab', ListAuditeurs::ONGLET_NON_INSCRITS)
+        ->set('annee', ListAuditeurs::TOUTES)
+        ->assertSet('activeTab', 'tous')
+        ->assertCanSeeTableRecords([$this->fiche, $m2, $ancien, $sansInscription])
+        ->assertDontSee('Non inscrits en')
+        ->set('activeTab', 'm1')
+        ->assertCanSeeTableRecords([$this->fiche, $ancien])->assertCanNotSeeTableRecords([$m2]);
+});
+
+it('revient à l\'année en cours sur une année illisible, et accepte une année sans inscription', function (): void {
+    config()->set('scolarite.annee_en_cours', '2026-2027');
+    $this->actingAs(($this->compte)('scolarite_agent'));
+
+    Livewire::withQueryParams(['annee' => 'abc'])->test(ListAuditeurs::class)->assertSet('annee', '2026-2027');
+    Livewire::withQueryParams(['annee' => '2019-2020'])->test(ListAuditeurs::class)
+        ->assertSet('annee', '2019-2020')->assertCanNotSeeTableRecords([$this->fiche])->assertSee('Non inscrits en 2019-2020');
+});
+
+it('suit l\'année choisie dans l\'export', function (): void {
+    config()->set('scolarite.annee_en_cours', '2026-2027');
+    ($this->inscrit)('2025-2026', 'M1');
+    $this->actingAs(($this->compte)('scolarite_responsable'));
+
+    $this->livewire(ListAuditeurs::class)
+        ->set('annee', '2025-2026')
+        ->mountAction('exporterSituation')
+        ->assertSee('1 auditeur, comme la liste affichée : Année 2025-2026');
 });
 
 it('annonce le contenu de l\'export avant le téléchargement, onglet et filtres compris', function (): void {
