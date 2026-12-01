@@ -1,0 +1,138 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Models\AcmaComplement;
+use App\Models\AcmaInscription;
+use App\Models\User;
+use App\Services\Acma\ArchivesAcma;
+use App\Services\Acma\ImportDecisionsPv;
+use App\Services\Acma\Reprise\RepriseAcma;
+use App\Support\Journaux;
+use Database\Seeders\RolePermissionSeeder;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Spatie\Activitylog\Models\Activity;
+use Tests\Support\Acma\TransitAcma;
+
+uses()->group('acma');
+
+/* Import des décisions d'un PV signé (lot 15e, §5.3, R5). Jeu fictif de la reprise ACMA. */
+
+beforeEach(function (): void {
+    Storage::fake('local');
+    $this->seed(RolePermissionSeeder::class);
+    $this->compte = fn (string $role): User => tap(User::factory()->create(['email' => $role.'-'.Str::random(6).'@pssfp.local']), fn (User $u) => $u->assignRole($role));
+    TransitAcma::construire();
+    app(RepriseAcma::class)->executer(($this->compte)('admin'), null, true);
+    $this->responsable = ($this->compte)('scolarite_responsable');
+    $this->import = app(ImportDecisionsPv::class);
+    $this->inscription = fn (string $matricule): AcmaInscription => AcmaInscription::query()
+        ->whereHas('dossier', fn ($d) => $d->where('matricule', $matricule))->where('annee', '2025-2026')->where('niveau', 'M1')->firstOrFail();
+    // Fichier du PV de M1 2025-2026 : une ligne par catégorie.
+    $this->lignes = [
+        ['ligne' => 2, 'matricule' => '90EFP011', 'decision' => 'Admis', 'moyenne' => '12,5'],
+        ['ligne' => 3, 'matricule' => '90efp012 ', 'decision' => 'NON ADMIS', 'moyenne' => ''],
+        ['ligne' => 4, 'matricule' => '90EFP014', 'decision' => 'admis', 'moyenne' => '13.9'],
+        ['ligne' => 5, 'matricule' => '90EFP002', 'decision' => 'admis', 'moyenne' => '10'],
+        ['ligne' => 6, 'matricule' => '90EFP999', 'decision' => 'admis', 'moyenne' => '11'],
+        ['ligne' => 7, 'matricule' => '90EFP003', 'decision' => 'admis', 'moyenne' => '25'],
+        ['ligne' => 8, 'matricule' => '90EFP013', 'decision' => 'admis', 'moyenne' => '12'],
+        ['ligne' => 9, 'matricule' => '90EFP013', 'decision' => 'non admis', 'moyenne' => '9'],
+        ['ligne' => 10, 'matricule' => '90EFP777', 'decision' => 'peut-être', 'moyenne' => ''],
+    ];
+    $this->classeur = function (array $lignes, array $entetes = ['Matricule', 'Décision', 'Moyenne']): string {
+        $classeur = new Spreadsheet;
+        $classeur->getActiveSheet()->fromArray([$entetes, ...$lignes]);
+        $chemin = tempnam(sys_get_temp_dir(), 'pv').'.xlsx';
+        (new Xlsx($classeur))->save($chemin);
+
+        return $chemin;
+    };
+});
+
+it('range chaque ligne du PV dans sa catégorie, sans rien écrire', function (): void {
+    $apercu = $this->import->apercu('2025-2026', 'M1', $this->lignes);
+
+    expect(collect($apercu['lignes'])->pluck('categorie', 'ligne')->all())->toBe([
+        2 => 'a_transcrire', 3 => 'a_transcrire', 4 => 'identique', 5 => 'differente', 6 => 'inconnu',
+        7 => 'invalide', 8 => 'doublon', 9 => 'doublon', 10 => 'invalide',
+    ])
+        ->and($apercu['comptes'])->toMatchArray(['a_transcrire' => 2, 'identique' => 1, 'differente' => 1, 'inconnu' => 1, 'invalide' => 2, 'doublon' => 2, 'deja_transcrite' => 0])
+        // Sans décision dans ACMA et absente du fichier.
+        ->and($apercu['sans_ligne'])->toBe(['90EFP015'])
+        ->and(AcmaComplement::query()->count())->toBe(0);
+});
+
+it('écrit les décisions à transcrire en une fois, avec une seule entrée de journal sans identité', function (): void {
+    Activity::query()->delete();
+
+    $comptes = $this->import->enregistrer('2025-2026', 'M1', $this->lignes, 'PV n° 12/2026', 'PV de délibération signé du M1 2025-2026', $this->responsable);
+
+    expect($comptes['a_transcrire'])->toBe(2)
+        ->and(ArchivesAcma::decision(($this->inscription)('90EFP011'))['libelle'])->toStartWith('Admis — décision transcrite du PV n° 12/2026')
+        ->and(ArchivesAcma::moyenne(($this->inscription)('90EFP011')))->toStartWith('12,50 — transcrite du PV n° 12/2026')
+        ->and(ArchivesAcma::decision(($this->inscription)('90EFP012'))['code'])->toBe('non_admis')
+        ->and(ArchivesAcma::moyenne(($this->inscription)('90EFP012')))->toStartWith('Non portée au PV')
+        // Une décision d'ACMA n'est jamais remplacée.
+        ->and(ArchivesAcma::decision(($this->inscription)('90EFP002'))['code'])->toBe('non_admis')
+        ->and(AcmaComplement::query()->count())->toBe(4);
+    $journal = Activity::query()->where('log_name', Journaux::ARCHIVES)->get();
+    expect($journal)->toHaveCount(1)
+        ->and($journal->first()->event)->toBe('decisions_pv_importees')
+        ->and($journal->first()->properties->all())->toMatchArray(['annee' => '2025-2026', 'niveau' => 'M1', 'reference' => 'PV n° 12/2026'])
+        ->and(json_encode($journal->first()->properties))->not->toContain('90EFP');
+});
+
+it('ne réécrit pas une décision déjà transcrite au second import du même fichier', function (): void {
+    $this->import->enregistrer('2025-2026', 'M1', $this->lignes, 'PV n° 12/2026', 'PV de délibération signé du M1 2025-2026', $this->responsable);
+
+    $apercu = $this->import->apercu('2025-2026', 'M1', $this->lignes);
+
+    expect($apercu['comptes']['a_transcrire'])->toBe(0)->and($apercu['comptes']['deja_transcrite'])->toBe(2);
+    expect($this->import->enregistrer('2025-2026', 'M1', $this->lignes, 'PV n° 12/2026', 'Second import du même PV signé', $this->responsable)['a_transcrire'])->toBe(0)
+        ->and(AcmaComplement::query()->count())->toBe(4);
+});
+
+it('refuse sans motif ni référence, et sans rien écrire', function (): void {
+    expect(fn () => $this->import->enregistrer('2025-2026', 'M1', $this->lignes, 'PV n° 12/2026', 'court', $this->responsable))
+        ->toThrow(InvalidArgumentException::class, 'motif');
+    expect(fn () => $this->import->enregistrer('2025-2026', 'M1', $this->lignes, ' ', 'PV de délibération signé du M1 2025-2026', $this->responsable))
+        ->toThrow(InvalidArgumentException::class, 'référence');
+    expect(AcmaComplement::query()->count())->toBe(0);
+});
+
+it('refuse l\'import à un compte sans la permission', function (): void {
+    $sansDroit = User::factory()->create();
+
+    expect(fn () => $this->import->enregistrer('2025-2026', 'M1', $this->lignes, 'PV n° 12/2026', 'PV de délibération signé du M1 2025-2026', $sansDroit))
+        ->toThrow(AuthorizationException::class);
+    expect(AcmaComplement::query()->count())->toBe(0);
+});
+
+it('lit un classeur Excel et un CSV à points-virgules, avec ou sans accent dans les en-têtes', function (): void {
+    $xlsx = ($this->classeur)([['90EFP011', 'Admis', '12,5'], ['', '', ''], ['90EFP012', 'ajourné', null]]);
+    $csv = tempnam(sys_get_temp_dir(), 'pv').'.csv';
+    file_put_contents($csv, "matricule;decision;moyenne\n90EFP011;admis;12,5\n");
+
+    expect($this->import->lire($xlsx, 'pv.xlsx'))->toBe([
+        ['ligne' => 2, 'matricule' => '90EFP011', 'decision' => 'Admis', 'moyenne' => '12,5'],
+        ['ligne' => 4, 'matricule' => '90EFP012', 'decision' => 'ajourné', 'moyenne' => ''],
+    ])
+        ->and($this->import->lire($csv, 'pv.csv'))->toBe([['ligne' => 2, 'matricule' => '90EFP011', 'decision' => 'admis', 'moyenne' => '12,5']])
+        ->and(collect($this->import->apercu('2025-2026', 'M1', $this->import->lire($xlsx, 'pv.xlsx'))['lignes'])->pluck('categorie')->all())
+        ->toBe(['a_transcrire', 'a_transcrire']);
+});
+
+it('refuse un fichier sans les colonnes attendues, d\'un autre format, ou trop long', function (): void {
+    expect(fn () => $this->import->lire(($this->classeur)([['90EFP011', 'admis']], ['Nom', 'Décision']), 'pv.xlsx'))
+        ->toThrow(InvalidArgumentException::class, 'colonne « matricule »');
+    expect(fn () => $this->import->lire(($this->classeur)([]), 'pv.pdf'))
+        ->toThrow(InvalidArgumentException::class, 'Excel (.xlsx) ou CSV');
+    $long = array_fill(0, ImportDecisionsPv::MAX_LIGNES + 1, ['90EFP011', 'admis', '12']);
+    expect(fn () => $this->import->lire(($this->classeur)($long), 'pv.xlsx'))
+        ->toThrow(InvalidArgumentException::class, (string) ImportDecisionsPv::MAX_LIGNES);
+});
