@@ -47,6 +47,8 @@ beforeEach(function (): void {
     TransitAcma::construire();
     app(RepriseAcma::class)->executer(($this->compte)('admin'), null, true);
     $this->responsable = ($this->compte)('scolarite_responsable');
+    // Seul l'administrateur délivre les relevés (décision du 01/12/2026) ; le responsable complète l'archive.
+    $this->admin = ($this->compte)('admin');
     $this->service = app(DocumentsHistoriques::class);
     $this->inscription = fn (string $cle): AcmaInscription => AcmaInscription::query()->where('cle_source', $cle)->firstOrFail();
     $this->geler = fn () => app(GelArchive::class)->geler(($this->compte)('admin'));
@@ -63,7 +65,7 @@ it('délivre un relevé numéroté, scellé, au format officiel, et rend le mêm
     $inscription = ($this->inscription)('90EFP001|2024-2025|FPTC4');
 
     $donnees = $this->service->donnees($inscription);
-    $document = $this->service->obtenir($inscription, $this->responsable);
+    $document = $this->service->obtenir($inscription, $this->admin);
 
     expect($document->numero)->toBe('RH-2024-000001')
         ->and($document->type)->toBe(DocumentDelivre::RELEVE_HISTORIQUE)
@@ -78,7 +80,7 @@ it('délivre un relevé numéroté, scellé, au format officiel, et rend le mêm
         ->and($donnees['naissance'])->toStartWith('12/03/1985')
         ->and($donnees['ues'])->toHaveCount(2)
         ->and(array_keys($donnees['ues'][0]))->toBe(['semestre', 'code', 'intitule', 'credits', 'note', 'session', 'acquise'])
-        ->and($this->service->obtenir($inscription, $this->responsable)->id)->toBe($document->id);
+        ->and($this->service->obtenir($inscription, $this->admin)->id)->toBe($document->id);
     // Même rendu que le relevé officiel, sans grade ni mention (Q12).
     $html = view('pdf.lmd.releve-historique', [...$donnees, 'numero' => $document->numero, 'code' => 'X', 'url' => 'u', 'qr' => '', 'edite_le' => now()])->render();
     expect($html)->toContain('Le Chef de la scolarité')->toContain('Établi d\'après les archives du logiciel ACMA')
@@ -127,18 +129,20 @@ it('retient le relevé d\'un auditeur de la plateforme en retard de paiement, sa
     expect($this->service->indisponibilite($inscription))->toBeNull();
 });
 
-it('réserve la délivrance au responsable et à l\'administration', function (): void {
+it('réserve la délivrance à l\'administrateur', function (): void {
     ($this->geler)();
 
-    expect(fn () => $this->service->obtenir(($this->inscription)('90EFP001|2024-2025|FPTC4'), ($this->compte)('scolarite_agent')))
-        ->toThrow(AuthorizationException::class);
+    foreach (['scolarite_agent', 'scolarite_responsable'] as $role) {
+        expect(fn () => $this->service->obtenir(($this->inscription)('90EFP001|2024-2025|FPTC4'), ($this->compte)($role)))
+            ->toThrow(AuthorizationException::class);
+    }
     expect(DocumentDelivre::query()->count())->toBe(0);
 });
 
 it('refuse de compléter les données d\'un relevé délivré, jusqu\'à sa révocation', function (): void {
     ($this->geler)();
     $inscription = ($this->inscription)('90EFP001|2024-2025|FPTC4');
-    $document = $this->service->obtenir($inscription, $this->responsable);
+    $document = $this->service->obtenir($inscription, $this->admin);
     $archives = app(ArchivesAcma::class);
 
     expect(fn () => $archives->completerDateNaissance($inscription->dossier, '1985-03-13', 'Dossier papier', 'Correction de la date de naissance', $this->responsable))
@@ -146,13 +150,13 @@ it('refuse de compléter les données d\'un relevé délivré, jusqu\'à sa rév
 
     app(DocumentsOfficiels::class)->revoquer($document, 'Date de naissance erronée sur le relevé', ($this->compte)('admin'));
     $archives->completerDateNaissance($inscription->dossier, '1985-03-13', 'Dossier papier', 'Correction de la date de naissance', $this->responsable);
-    expect($this->service->obtenir($inscription, $this->responsable)->numero)->toBe('RH-2024-000002')
+    expect($this->service->obtenir($inscription, $this->admin)->numero)->toBe('RH-2024-000002')
         ->and($this->service->donnees($inscription)['naissance'])->toStartWith('13/03/1985');
 });
 
 it('ne se défait pas une fois un relevé délivré', function (): void {
     ($this->geler)();
-    $this->service->obtenir(($this->inscription)('90EFP001|2024-2025|FPTC4'), $this->responsable);
+    $this->service->obtenir(($this->inscription)('90EFP001|2024-2025|FPTC4'), $this->admin);
     $migration = require database_path('migrations/2026_12_23_100000_releves_historiques_acma.php');
 
     expect(fn () => $migration->down())->toThrow(RuntimeException::class, 'relevés historiques');
@@ -169,6 +173,9 @@ it('télécharge le relevé depuis la fiche d\'archive et depuis la fiche de l\'
         ->call('releve', $inscription->uuid)->assertForbidden();
 
     $this->actingAs($this->responsable);
+    $fiche()->assertActionHidden('releveHistorique');
+
+    $this->actingAs($this->admin);
     $fiche()->callAction('releveHistorique', data: ['inscription' => $inscription->uuid])->assertNotified('Relevé indisponible');
     expect(DocumentDelivre::query()->count())->toBe(0);
 
@@ -186,7 +193,7 @@ it('télécharge le relevé depuis la fiche d\'archive et depuis la fiche de l\'
 it('refuse en base un relevé historique mal rattaché, ou un second relevé en vigueur pour la même inscription', function (): void {
     ($this->geler)();
     $inscription = ($this->inscription)('90EFP001|2024-2025|FPTC4');
-    $document = $this->service->obtenir($inscription, $this->responsable);
+    $document = $this->service->obtenir($inscription, $this->admin);
     $ligne = fn (array $champs): array => $champs + ['uuid' => (string) Str::uuid(), 'type' => DocumentDelivre::RELEVE_HISTORIQUE, 'numero' => 'RH-2024-'.Str::random(6),
         'code_verification' => Str::upper(Str::random(12)), 'titulaire' => 'ESSAI', 'chemin' => 'x.pdf', 'sha256' => str_repeat('0', 64), 'created_at' => now(), 'updated_at' => now()];
 
@@ -202,13 +209,13 @@ it('refuse en base un relevé historique mal rattaché, ou un second relevé en 
 it('ne rend plus un relevé déjà délivré si l\'auditeur est passé en retard de paiement', function (): void {
     ($this->geler)();
     $inscription = ($this->inscription)('90EFP001|2024-2025|FPTC4');
-    $document = $this->service->obtenir($inscription, $this->responsable);
+    $document = $this->service->obtenir($inscription, $this->admin);
 
     $bareme = BaremeScolarite::factory()->create(['annee_academique' => '2026-2027', 'niveau' => 'M2', 'tranche1_echeance' => now()->subMonth()->toDateString()]);
     $courante = InscriptionAnnuelle::factory()->create(['auditeur_id' => $this->lie->id, 'bareme_id' => $bareme->id]);
     Versement::factory()->create(['inscription_annuelle_id' => $courante->id, 'montant' => $bareme->montant_inscription]);
 
-    expect(fn () => $this->service->obtenir($inscription, $this->responsable))->toThrow(InvalidArgumentException::class, 'en retard');
+    expect(fn () => $this->service->obtenir($inscription, $this->admin))->toThrow(InvalidArgumentException::class, 'en retard');
     app(DocumentsOfficiels::class)->leverRestriction($courante, 'Échéancier signé le 01/12/2026', ($this->compte)('admin'));
-    expect($this->service->obtenir($inscription, $this->responsable)->id)->toBe($document->id);
+    expect($this->service->obtenir($inscription, $this->admin)->id)->toBe($document->id);
 });

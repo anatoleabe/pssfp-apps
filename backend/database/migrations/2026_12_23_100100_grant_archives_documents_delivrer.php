@@ -9,12 +9,13 @@ use Spatie\Permission\PermissionRegistrar;
 
 /**
  * Lot 15e (spec module-4-lot15e-releves-acma, §5.4) : délivrer les relevés de notes d'après l'archive ACMA, réservé
- * au responsable de scolarité et à l'administration. Sans relancer RolePermissionSeeder en prod. Liste figée.
+ * à l'administrateur (décision du chef de projet du 01/12/2026 : « seul l'administrateur produit les relevés »).
+ * Sans relancer RolePermissionSeeder en prod. Liste figée.
  */
 return new class extends Migration
 {
     private const DROITS = [
-        'archives.documents_delivrer' => ['super_admin', 'admin', 'scolarite_responsable'],
+        'archives.documents_delivrer' => ['super_admin', 'admin'],
     ];
 
     public function up(): void

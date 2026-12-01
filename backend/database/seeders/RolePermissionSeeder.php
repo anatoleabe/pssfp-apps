@@ -292,8 +292,10 @@ final class RolePermissionSeeder extends Seeder
             $roles[$name]['modules']['archives'] = $read;
         }
         foreach (['admin', 'scolarite_responsable'] as $name) {
-            $roles[$name]['sensitive'] = [...$roles[$name]['sensitive'], 'archives.completer', 'archives.rapprocher', 'archives.documents_delivrer'];
+            $roles[$name]['sensitive'] = [...$roles[$name]['sensitive'], 'archives.completer', 'archives.rapprocher'];
         }
+        // Relevés d'après l'archive (lot 15e, 01/12/2026) : l'administrateur seul (super_admin les a toutes).
+        $roles['admin']['sensitive'] = [...$roles['admin']['sensitive'], 'archives.documents_delivrer'];
         // Réinscription des anciens (lot 15j, 16/11/2026) : promotions antérieures, au responsable de scolarité et à
         // l'administrateur (super_admin les a toutes).
         foreach (['admin', 'scolarite_responsable'] as $name) {

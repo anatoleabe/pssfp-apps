@@ -341,7 +341,7 @@ it('accorde les droits par migration additive, et se défait', function (): void
     $releves->up();
     $droits = fn (string $role): array => Role::findByName($role, 'web')->permissions->pluck('name')->filter(fn (string $p): bool => str_starts_with($p, 'archives.'))->sort()->values()->all();
     expect($droits('scolarite_agent'))->toBe(['archives.consulter'])
-        ->and($droits('scolarite_responsable'))->toBe(['archives.completer', 'archives.consulter', 'archives.documents_delivrer', 'archives.rapprocher'])
+        ->and($droits('scolarite_responsable'))->toBe(['archives.completer', 'archives.consulter', 'archives.rapprocher'])
         ->and($droits('admin'))->toBe(['archives.completer', 'archives.consulter', 'archives.documents_delivrer', 'archives.rapprocher'])
         ->and($droits('super_admin'))->toBe(['archives.completer', 'archives.consulter', 'archives.documents_delivrer', 'archives.rapprocher'])
         ->and($droits('service_financier'))->toBe([]);
