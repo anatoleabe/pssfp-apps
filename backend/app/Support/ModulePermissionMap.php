@@ -258,6 +258,7 @@ final class ModulePermissionMap
                 'sensitive' => [
                     'archives.completer' => 'Compléter un dossier d\'archive : date de naissance d\'après le dossier papier, décision transcrite d\'un PV signé, note retenue en cas de conflit',
                     'archives.rapprocher' => 'Arbitrer le rapprochement d\'un dossier d\'archive avec un auditeur de la plateforme (lier, ne pas lier, écarter) et télécharger la liste des cas à arbitrer',
+                    'archives.documents_delivrer' => 'Délivrer les relevés de notes d\'après l\'archive (lot 15e), une fois l\'archive gelée',
                 ],
             ],
         ];

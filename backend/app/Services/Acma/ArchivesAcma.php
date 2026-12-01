@@ -12,6 +12,7 @@ use App\Models\AcmaPaiement;
 use App\Models\AcmaRapprochement;
 use App\Models\AcmaResultatUe;
 use App\Models\Auditeur;
+use App\Models\DocumentDelivre;
 use App\Models\User;
 use App\Support\Journaux;
 use Carbon\CarbonImmutable;
@@ -321,6 +322,7 @@ final class ArchivesAcma
     private function ajouter(AcmaDossier $dossier, ?AcmaInscription $inscription, ?AcmaResultatUe $resultat, string $champ, string $valeur, string $reference, string $motif, User $auteur, bool $journaliser = true): AcmaComplement
     {
         [$reference, $motif] = self::piece($reference, $motif);
+        self::refuserSiReleveDelivre($dossier, $inscription ?? $resultat?->inscription);
         $complement = AcmaComplement::query()->create([
             'dossier_id' => $dossier->id, 'inscription_id' => $inscription?->id, 'resultat_id' => $resultat?->id,
             'champ' => $champ, 'valeur' => $valeur, 'motif' => $motif, 'piece_reference' => $reference, 'auteur_id' => $auteur->getKey(),
@@ -334,6 +336,24 @@ final class ArchivesAcma
             ->log('Complément ajouté à un dossier d\'archive ACMA');
 
         return $complement;
+    }
+
+    /**
+     * Un relevé délivré (lot 15e) ne doit plus changer : tout complément de son inscription, ou du dossier (date de
+     * naissance), attend sa révocation.
+     *
+     * @throws InvalidArgumentException
+     */
+    private static function refuserSiReleveDelivre(AcmaDossier $dossier, ?AcmaInscription $inscription): void
+    {
+        $numero = DocumentDelivre::query()->where('type', DocumentDelivre::RELEVE_HISTORIQUE)->whereNull('revoque_at')
+            ->when($inscription !== null,
+                fn ($q) => $q->where('acma_inscription_id', $inscription?->id),
+                fn ($q) => $q->whereIn('acma_inscription_id', AcmaInscription::query()->where('dossier_id', $dossier->id)->select('id')))
+            ->value('numero');
+        if ($numero !== null) {
+            throw new InvalidArgumentException('Le relevé '.$numero.' a été délivré sur ces données : révoquez-le d\'abord (registre des documents), puis complétez.');
+        }
     }
 
     /** @param  Collection<int, AcmaComplement>  $complements */

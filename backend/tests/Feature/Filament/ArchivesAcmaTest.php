@@ -331,18 +331,22 @@ it('accorde les droits par migration additive, et se défait', function (): void
     expect(fn () => $complements->down())->toThrow(RuntimeException::class, 'Compléments ou arbitrages');
 
     $migration = require database_path('migrations/2026_12_07_100300_grant_archives_acma_permissions.php');
-    Permission::query()->whereIn('name', ['archives.consulter', 'archives.completer', 'archives.rapprocher'])->delete();
+    $releves = require database_path('migrations/2026_12_23_100100_grant_archives_documents_delivrer.php');
+    Permission::query()->where('name', 'like', 'archives.%')->delete();
     app(PermissionRegistrar::class)->forgetCachedPermissions();
 
     $migration->up();
     $migration->up();
+    $releves->up();
+    $releves->up();
     $droits = fn (string $role): array => Role::findByName($role, 'web')->permissions->pluck('name')->filter(fn (string $p): bool => str_starts_with($p, 'archives.'))->sort()->values()->all();
     expect($droits('scolarite_agent'))->toBe(['archives.consulter'])
-        ->and($droits('scolarite_responsable'))->toBe(['archives.completer', 'archives.consulter', 'archives.rapprocher'])
-        ->and($droits('admin'))->toBe(['archives.completer', 'archives.consulter', 'archives.rapprocher'])
-        ->and($droits('super_admin'))->toBe(['archives.completer', 'archives.consulter', 'archives.rapprocher'])
+        ->and($droits('scolarite_responsable'))->toBe(['archives.completer', 'archives.consulter', 'archives.documents_delivrer', 'archives.rapprocher'])
+        ->and($droits('admin'))->toBe(['archives.completer', 'archives.consulter', 'archives.documents_delivrer', 'archives.rapprocher'])
+        ->and($droits('super_admin'))->toBe(['archives.completer', 'archives.consulter', 'archives.documents_delivrer', 'archives.rapprocher'])
         ->and($droits('service_financier'))->toBe([]);
 
+    $releves->down();
     $migration->down();
     expect(Permission::query()->where('name', 'like', 'archives.%')->exists())->toBeFalse();
 });
