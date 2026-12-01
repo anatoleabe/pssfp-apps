@@ -65,22 +65,50 @@ final class ArchivesAcma
         if ($inscription->decision !== 'non_enregistree' || $inscription->retire_de_la_source_at !== null) {
             throw new InvalidArgumentException('La décision de cette inscription est enregistrée dans ACMA : rien à transcrire.');
         }
-        if (! in_array($decision, ['admis', 'non_admis'], true)) {
-            throw new InvalidArgumentException('Décision inconnue.');
-        }
-        $saisie = $moyenne === null ? '' : str_replace(',', '.', trim($moyenne));
-        if (($saisie === '') === ! $sansMoyenne) {
-            throw new InvalidArgumentException('Indiquez la moyenne portée au PV, ou cochez « Le PV ne porte pas de moyenne ».');
-        }
-        if (! $sansMoyenne && (! is_numeric($saisie) || (float) $saisie < 0 || (float) $saisie > 20)) {
-            throw new InvalidArgumentException('La moyenne doit être comprise entre 0 et 20.');
-        }
-        $valeurMoyenne = $sansMoyenne ? self::SANS_MOYENNE : number_format((float) $saisie, 2, '.', '');
+        $valeurMoyenne = self::valeursTranscription($decision, $moyenne, $sansMoyenne);
 
         DB::transaction(function () use ($inscription, $decision, $valeurMoyenne, $reference, $motif, $auteur): void {
             $dossier = $inscription->dossier;
             $this->ajouter($dossier, $inscription, null, 'decision', $decision, $reference, $motif, $auteur);
             $this->ajouter($dossier, $inscription, null, 'moyenne', $valeurMoyenne, $reference, $motif, $auteur);
+        });
+    }
+
+    /**
+     * Décisions d'un PV signé importées d'un fichier (lot 15e, §5.3) : mêmes contrôles et mêmes compléments que
+     * transcrireDecision(), pour chaque ligne, en une transaction (tout ou rien). Une seule entrée de journal résume
+     * l'import ($resume : année, niveau, comptes), sans identité (lot 15, §7.11). Une seule personne suffit (R5).
+     *
+     * @param  list<array{inscription: AcmaInscription, decision: string, moyenne: ?string}>  $lignes  moyenne null = le PV n'en porte pas
+     * @param  array<string, mixed>  $resume
+     * @return int décisions écrites
+     */
+    public function transcrireDecisionsPv(array $lignes, string $reference, string $motif, User $auteur, array $resume): int
+    {
+        $this->autoriser($auteur, self::COMPLETER);
+        self::piece($reference, $motif);
+
+        return DB::transaction(function () use ($lignes, $reference, $motif, $auteur, $resume): int {
+            // Verrou puis contrôle dans la transaction : deux imports simultanés (ou un import et une transcription à
+            // l'unité) n'écrivent jamais deux décisions, que l'ajout seul ne permettrait plus d'effacer.
+            $ids = array_map(fn (array $l): int => (int) $l['inscription']->id, $lignes);
+            $verrouillees = AcmaInscription::query()->whereKey($ids)->lockForUpdate()->with('dossier')->get()->keyBy('id');
+            $dejaTranscrites = AcmaComplement::query()->whereIn('inscription_id', $ids)->where('champ', 'decision')->exists();
+            foreach ($lignes as $ligne) {
+                $inscription = $verrouillees->get($ligne['inscription']->id);
+                if ($dejaTranscrites || $inscription === null || $inscription->decision !== 'non_enregistree' || $inscription->retire_de_la_source_at !== null) {
+                    throw new InvalidArgumentException('Une inscription du fichier a changé depuis l\'aperçu (décision transcrite ou enregistrée dans ACMA) : relancez l\'import.');
+                }
+                $valeurMoyenne = self::valeursTranscription($ligne['decision'], $ligne['moyenne'], $ligne['moyenne'] === null);
+                $dossier = $inscription->dossier;
+                $this->ajouter($dossier, $inscription, null, 'decision', $ligne['decision'], $reference, $motif, $auteur, journaliser: false);
+                $this->ajouter($dossier, $inscription, null, 'moyenne', $valeurMoyenne, $reference, $motif, $auteur, journaliser: false);
+            }
+            activity(Journaux::ARCHIVES)->causedBy($auteur)->event('decisions_pv_importees')
+                ->withProperties([...$resume, 'reference' => trim($reference), 'ecrites' => count($lignes)])
+                ->log('Décisions d\'un PV signé importées dans l\'archive ACMA');
+
+            return count($lignes);
         });
     }
 
@@ -248,7 +276,35 @@ final class ArchivesAcma
         return number_format($n, 2, ',', ' ');
     }
 
-    private function ajouter(AcmaDossier $dossier, ?AcmaInscription $inscription, ?AcmaResultatUe $resultat, string $champ, string $valeur, string $reference, string $motif, User $auteur): AcmaComplement
+    /**
+     * Décision et moyenne d'une transcription, contrôlées : rend la valeur du complément « moyenne ».
+     *
+     * @throws InvalidArgumentException
+     */
+    private static function valeursTranscription(string $decision, ?string $moyenne, bool $sansMoyenne): string
+    {
+        if (! in_array($decision, ['admis', 'non_admis'], true)) {
+            throw new InvalidArgumentException('Décision inconnue.');
+        }
+        $saisie = $moyenne === null ? '' : str_replace(',', '.', trim($moyenne));
+        if (($saisie === '') === ! $sansMoyenne) {
+            throw new InvalidArgumentException('Indiquez la moyenne portée au PV, ou cochez « Le PV ne porte pas de moyenne ».');
+        }
+        if (! $sansMoyenne && (! is_numeric($saisie) || (float) $saisie < 0 || (float) $saisie > 20)) {
+            throw new InvalidArgumentException('La moyenne doit être comprise entre 0 et 20.');
+        }
+
+        return $sansMoyenne ? self::SANS_MOYENNE : number_format((float) $saisie, 2, '.', '');
+    }
+
+    /**
+     * Pièce d'un complément : référence et motif, nettoyés et contrôlés.
+     *
+     * @return array{0: string, 1: string} référence, motif
+     *
+     * @throws InvalidArgumentException
+     */
+    private static function piece(string $reference, string $motif): array
     {
         $motif = trim($motif);
         $reference = trim($reference);
@@ -258,11 +314,21 @@ final class ArchivesAcma
         if ($reference === '' || mb_strlen($reference) > 100) {
             throw new InvalidArgumentException('Indiquez la référence de la pièce (PV signé ou dossier papier).');
         }
+
+        return [$reference, $motif];
+    }
+
+    private function ajouter(AcmaDossier $dossier, ?AcmaInscription $inscription, ?AcmaResultatUe $resultat, string $champ, string $valeur, string $reference, string $motif, User $auteur, bool $journaliser = true): AcmaComplement
+    {
+        [$reference, $motif] = self::piece($reference, $motif);
         $complement = AcmaComplement::query()->create([
             'dossier_id' => $dossier->id, 'inscription_id' => $inscription?->id, 'resultat_id' => $resultat?->id,
             'champ' => $champ, 'valeur' => $valeur, 'motif' => $motif, 'piece_reference' => $reference, 'auteur_id' => $auteur->getKey(),
         ]);
         $dossier->unsetRelation('complements');
+        if (! $journaliser) {
+            return $complement;
+        }
         activity(Journaux::ARCHIVES)->causedBy($auteur)->event('complement_ajoute')
             ->withProperties(['dossier' => $dossier->uuid, 'inscription' => $inscription?->uuid, 'champ' => $champ, 'complement' => $complement->uuid])
             ->log('Complément ajouté à un dossier d\'archive ACMA');

@@ -14,6 +14,7 @@ use App\Filament\Resources\CandidatureResource\ComptesEcampusActions;
 use App\Filament\Resources\CandidatureResource\DocumentsAuditeursActions;
 use App\Filament\Resources\CandidatureResource\IdentifiantsMoodleActions;
 use App\Livewire\HistoriqueAuditeur;
+use App\Livewire\NotesAcmaAuditeur;
 use App\Models\AcmaDossier;
 use App\Models\AcmaInscription;
 use App\Models\Auditeur;
@@ -255,6 +256,9 @@ class AuditeurResource extends Resource
                                                     .($i->credits_acquis === null ? '' : ', crédits '.$i->credits_acquis.' / '.($i->credits_programme ?? '?')))
                                                 ->values()->all()),
                                     ]),
+                                // Lot 15e : notes par UE, chargées après la fiche.
+                                Infolists\Components\Livewire::make(NotesAcmaAuditeur::class, fn (Auditeur $record): array => ['auditeur' => $record])
+                                    ->key('notes-acma')->lazy(),
                             ]),
                     ]),
                 Infolists\Components\Tabs\Tab::make('Documents')->icon('heroicon-o-document-text')

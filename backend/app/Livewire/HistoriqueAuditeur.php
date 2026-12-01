@@ -11,8 +11,8 @@ use Illuminate\Contracts\View\View;
 use Livewire\Component;
 
 /**
- * Onglet « Historique » de la fiche d'un auditeur, chargé après la fiche (rapidité, 01/12/2026) :
- * ses 100 entrées pesaient 212 Ko sur les 520 Ko d'une fiche en prod. Description, auteur et date
+ * Onglet « Historique » de la fiche d'un auditeur, chargé après la fiche (rapidité, 01/12/2026) : la fiche
+ * ne lit plus le journal à son ouverture (11 Ko et une dizaine de requêtes en moins). Description, auteur et date
  * seulement : les propriétés du journal ne sont pas affichées. Les entrées du dossier de candidature
  * ne s'affichent qu'à qui peut ouvrir ce dossier.
  */
