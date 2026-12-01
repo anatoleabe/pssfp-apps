@@ -7,6 +7,7 @@ namespace App\Filament\Resources\AuditeurResource\Pages;
 use App\Filament\Resources\AuditeurResource;
 use App\Filament\Resources\CandidatureResource\LettresSigneesActions;
 use App\Models\BaremeScolarite;
+use App\Models\InscriptionAnnuelle;
 use App\Services\Scolarite\AnneeEnCours;
 use App\Services\Scolarite\RegistreVersements;
 use App\Services\Scolarite\SituationFinanciereExcel;
@@ -15,13 +16,66 @@ use Filament\Actions\Action;
 use Filament\Resources\Components\Tab;
 use Filament\Resources\Pages\ListRecords;
 use Illuminate\Database\Eloquent\Builder;
+use Livewire\Attributes\Url;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ListAuditeurs extends ListRecords
 {
     protected static string $resource = AuditeurResource::class;
 
+    /** Vue de la liste avec le sélecteur d'année à côté des onglets, hors de la barre d'onglets (rôle tablist). */
+    protected static string $view = 'filament.scolarite.liste-auditeurs';
+
     public const ONGLET_NON_INSCRITS = 'non_inscrits';
+
+    /** Choix « Toutes les années » du sélecteur (lot 15e). */
+    public const TOUTES = 'toutes';
+
+    /** Année académique choisie devant les onglets (lot 15e, 01/12/2026) : l'année en cours par défaut. */
+    #[Url(as: 'annee')]
+    public ?string $annee = null;
+
+    public function mount(): void
+    {
+        // Avant parent::mount() : il range l'onglet par défaut d'après les onglets, qui dépendent de l'année.
+        $this->annee = self::normaliser($this->annee);
+        parent::mount();
+    }
+
+    public function updatedAnnee(): void
+    {
+        $this->annee = self::normaliser($this->annee);
+        unset($this->cachedTabs);
+        if (! array_key_exists((string) $this->activeTab, $this->getCachedTabs())) {
+            $this->activeTab = 'tous';
+        }
+        $this->resetPage();
+    }
+
+    /** Null pour « Toutes les années ». */
+    public function anneeChoisie(): ?string
+    {
+        return $this->annee === self::TOUTES ? null : $this->annee;
+    }
+
+    /**
+     * Années des inscriptions, de la plus récente à la plus ancienne (l'année en cours toujours présente), puis « Toutes ».
+     *
+     * @return array<string, string>
+     */
+    public static function optionsAnnees(): array
+    {
+        $annees = InscriptionAnnuelle::query()->distinct()->pluck('annee_academique')
+            ->push(AnneeEnCours::annee())->filter()->unique()->sortDesc()->values();
+
+        return $annees->combine($annees)->put(self::TOUTES, 'Toutes les années')->all();
+    }
+
+    /** Une valeur illisible (adresse modifiée à la main) revient à l'année en cours. */
+    private static function normaliser(?string $annee): ?string
+    {
+        return $annee === self::TOUTES || (is_string($annee) && AnneeEnCours::valide($annee)) ? $annee : AnneeEnCours::annee();
+    }
 
     protected function getHeaderActions(): array
     {
@@ -56,32 +110,40 @@ class ListAuditeurs extends ListRecords
     }
 
     /**
-     * Onglets par inscription de l'année en cours (30/11/2026) : inscrits par niveau, puis ceux qui n'ont pas
-     * d'inscription cette année (anciens non réinscrits, par exemple). Le filtre « Niveau » regarde, lui, la dernière
-     * inscription, quelle que soit son année. Les filtres et la recherche s'ajoutent à l'onglet.
+     * Onglets par inscription de l'année choisie (30/11/2026, année choisie depuis le lot 15e) : tous les inscrits, par
+     * niveau, puis ceux qui n'ont pas d'inscription cette année-là. Avec « Toutes les années » : tous les auditeurs, et
+     * le niveau de la dernière inscription. Les filtres et la recherche s'ajoutent à l'onglet.
      *
      * @return array<string, Tab>
      */
     public function getTabs(): array
     {
-        $annee = AnneeEnCours::annee();
-        if ($annee === null) {
+        if ($this->annee === null) {
             return [];
         }
-        $onglets = ['tous' => Tab::make('Tous')];
-        foreach (BaremeScolarite::NIVEAUX as $niveau => $libelle) {
-            $inscrits = self::inscrits($annee, $niveau);
-            $onglets[strtolower($niveau)] = Tab::make('Inscrits en '.$niveau)
-                ->modifyQueryUsing($inscrits)
-                ->badge(fn (): int => $inscrits(AuditeurResource::getEloquentQuery())->count());
+        $annee = $this->anneeChoisie();
+        $onglets = ['tous' => self::onglet('Tous', $annee === null ? null : fn (Builder $query): Builder => $query->whereHas('inscriptions', fn (Builder $i) => $i->where('annee_academique', $annee)))];
+        foreach (array_keys(BaremeScolarite::NIVEAUX) as $niveau) {
+            $onglets[strtolower($niveau)] = self::onglet('Inscrits en '.$niveau, $annee === null
+                ? fn (Builder $query): Builder => $query->whereHas('inscriptionCourante', fn (Builder $i) => $i->where('niveau', $niveau))
+                : self::inscrits($annee, $niveau));
         }
-        $nonInscrits = fn (Builder $query): Builder => $query->whereDoesntHave('inscriptions', fn (Builder $i) => $i->where('annee_academique', $annee));
-        $onglets[self::ONGLET_NON_INSCRITS] = Tab::make('Non inscrits en '.$annee)
-            ->modifyQueryUsing($nonInscrits)
-            ->badge(fn (): int => $nonInscrits(AuditeurResource::getEloquentQuery())->count())
-            ->badgeColor('warning');
+        if ($annee !== null) {
+            $onglets[self::ONGLET_NON_INSCRITS] = self::onglet('Non inscrits en '.$annee,
+                fn (Builder $query): Builder => $query->whereDoesntHave('inscriptions', fn (Builder $i) => $i->where('annee_academique', $annee)))
+                ->badgeColor('warning');
+        }
 
         return $onglets;
+    }
+
+    /** @param  (Closure(Builder): Builder)|null  $requete */
+    private static function onglet(string $libelle, ?Closure $requete): Tab
+    {
+        $onglet = Tab::make($libelle);
+
+        return $requete === null ? $onglet : $onglet->modifyQueryUsing($requete)
+            ->badge(fn (): int => $requete(AuditeurResource::getEloquentQuery())->count());
     }
 
     /** @return Closure(Builder): Builder */
@@ -100,6 +162,7 @@ class ListAuditeurs extends ListRecords
             ->all();
         $criteres = array_values(array_filter([
             $onglet,
+            $this->anneeChoisie() !== null ? 'Année '.$this->anneeChoisie() : null,
             ...$filtres,
             filled($this->getTableSearch()) ? 'recherche « '.$this->getTableSearch().' »' : null,
         ]));
