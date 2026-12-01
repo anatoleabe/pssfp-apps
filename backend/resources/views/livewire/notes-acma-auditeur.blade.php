@@ -9,6 +9,14 @@
                 <h4 id="notes-acma-{{ $inscription->uuid }}" class="font-semibold">
                     {{ $inscription->annee }} · {{ $inscription->niveau }} ({{ $inscription->niveau_acma }}){{ $inscription->parcours ? ' · '.$inscription->parcours : '' }}
                 </h4>
+                @if ($peutDelivrer && $resultats->isNotEmpty())
+                    <div class="mt-1">
+                        <x-filament::button size="xs" color="gray" icon="heroicon-o-document-arrow-down" wire:click="releve('{{ $inscription->uuid }}')"
+                            wire:loading.attr="disabled" wire:target="releve('{{ $inscription->uuid }}')">
+                            Relevé de notes {{ $inscription->annee }} {{ $inscription->niveau }}
+                        </x-filament::button>
+                    </div>
+                @endif
                 <p class="text-gray-600 dark:text-gray-300">
                     Décision : {{ \App\Services\Acma\ArchivesAcma::decision($inscription, $dossier->complements)['libelle'] }}
                     · Moyenne : {{ \App\Services\Acma\ArchivesAcma::moyenne($inscription, $dossier->complements) }}

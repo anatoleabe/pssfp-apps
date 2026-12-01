@@ -26,6 +26,8 @@ class AcmaInscription extends Model
     public const DECISIONS = [
         'admis' => 'Admis',
         'non_admis' => 'Non admis',
+        // Transcrite d'un PV de M2 seulement (AS : partie écrite acquise) ; ACMA n'enregistrait pas ce cas.
+        'autorise_soutenir' => 'Autorisé à soutenir',
         'non_enregistree' => 'Non enregistrée',
     ];
 

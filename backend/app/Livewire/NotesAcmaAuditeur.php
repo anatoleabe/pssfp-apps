@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace App\Livewire;
 
+use App\Filament\Resources\ArchiveAcmaResource\ReleveHistoriqueActions;
 use App\Filament\Resources\AuditeurResource;
 use App\Models\AcmaDossier;
+use App\Models\AcmaInscription;
 use App\Models\Auditeur;
 use App\Services\Acma\ArchivesAcma;
+use App\Services\Acma\DocumentsHistoriques;
 use Illuminate\Contracts\View\View;
 use Livewire\Component;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Notes d'ACMA d'un auditeur lié, par année et par UE (lot 15e, §5.2), dans la section « Historique ACMA » de sa
@@ -31,6 +35,17 @@ final class NotesAcmaAuditeur extends Component
         return view('livewire.chargement', ['libelle' => 'Chargement des notes d\'ACMA…']);
     }
 
+    /** Relevé de notes d'une année de cet auditeur (lot 15e) : mêmes droits et préalables que depuis la fiche d'archive. */
+    public function releve(string $inscription): ?StreamedResponse
+    {
+        abort_unless((bool) auth()->user()?->can(DocumentsHistoriques::PERMISSION), 403);
+        $cible = AcmaInscription::query()->where('uuid', $inscription)
+            ->whereHas('dossier', fn ($d) => $d->where('auditeur_id', $this->auditeur->id)->whereNull('retire_de_la_source_at'))->first();
+        abort_if($cible === null, 404);
+
+        return ReleveHistoriqueActions::telecharger($cible);
+    }
+
     public function render(): View
     {
         $vivantes = fn ($q) => $q->whereNull('retire_de_la_source_at');
@@ -42,6 +57,6 @@ final class NotesAcmaAuditeur extends Component
             ])
             ->get();
 
-        return view('livewire.notes-acma-auditeur', ['dossiers' => $dossiers]);
+        return view('livewire.notes-acma-auditeur', ['dossiers' => $dossiers, 'peutDelivrer' => (bool) auth()->user()?->can(DocumentsHistoriques::PERMISSION)]);
     }
 }

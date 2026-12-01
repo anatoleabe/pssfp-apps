@@ -185,6 +185,7 @@ final class ModulePermissionMap
                     'lmd.documents_revoquer' => 'Révoquer un document officiel délivré (relevé, attestation, certificat)',
                     'lmd.certificat_delivrer' => 'Délivrer les documents administratifs d\'un auditeur depuis sa fiche : certificat de scolarité, attestation de recherche, lettre de stage',
                     'lmd.documents_lever' => 'Lever la restriction « en règle » sur les documents d\'un auditeur',
+                    'lmd.releves_profils_delivrer' => 'Délivrer les relevés de notes et les profils académiques (plateforme et archive ACMA) : l\'administrateur par défaut, à accorder à la scolarité au besoin',
                     'lmd.requetes_coter' => 'Coter les requêtes, les déclarer irrecevables',
                     'lmd.requetes_jury' => 'Tenir les séances du jury des requêtes (mentions, clôture du PV)',
                     'lmd.requetes_valider' => 'Valider définitivement les PV de requêtes (chef de la commission)',

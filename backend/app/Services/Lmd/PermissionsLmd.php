@@ -45,6 +45,9 @@ final class PermissionsLmd
 
     public const DOCUMENTS_LEVER = 'lmd.documents_lever';
 
+    /** Relevés de notes et profils académiques, plateforme et archive (spec du profil académique, P2) : l'administrateur par défaut. */
+    public const RELEVES_PROFILS = 'lmd.releves_profils_delivrer';
+
     /** Délivrer le certificat de scolarité depuis la fiche de l'auditeur (spec lot 25). */
     public const CERTIFICAT_DELIVRER = 'lmd.certificat_delivrer';
 
