@@ -284,7 +284,7 @@ final class ArchivesAcma
      */
     private static function valeursTranscription(string $decision, ?string $moyenne, bool $sansMoyenne): string
     {
-        if (! in_array($decision, ['admis', 'non_admis'], true)) {
+        if (! in_array($decision, ['admis', 'non_admis', 'autorise_soutenir'], true)) {
             throw new InvalidArgumentException('Décision inconnue.');
         }
         $saisie = $moyenne === null ? '' : str_replace(',', '.', trim($moyenne));

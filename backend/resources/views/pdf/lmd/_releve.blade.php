@@ -81,6 +81,7 @@
 </table>
 <p style="font-size:7.5pt;color:#5C5C5C;margin-top:2mm;">{{ \App\Services\Lmd\PresentationReleve::LEGENDE }}. Grades et moyenne pondérée selon la grille nationale du LMD. {{ $releve['source'] }}</p>
 
-<table class="signatures"><tr><td></td><td style="text-align:right;">Le Chef de la scolarité</td></tr></table>
+{{-- Signataire des relevés et attestations de la FSEG (chef de projet, 02/12/2026). --}}
+<table class="signatures"><tr><td></td><td style="text-align:center;width:70mm;">Soa, le / <em>the</em> {{ $edite_le->format('d/m/Y') }}<br><strong>Le Doyen</strong> / <em>The Dean</em></td></tr></table>
 @include('pdf.lmd._verification')
 <p class="rl-nb">N.B. : Il n'est délivré qu'un seul exemplaire de ce document. Il appartient au titulaire d'en faire établir des copies certifiées conformes.<br><em>Only one copy of this document shall be issued. It is in the interest of the holder to make as many certified true copies as he (she) may desire.</em></p>

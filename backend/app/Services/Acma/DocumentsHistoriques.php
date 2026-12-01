@@ -147,14 +147,18 @@ final class DocumentsHistoriques
         }
         [$neLe, $lieu] = self::naissance($dossier);
         $decision = ArchivesAcma::decision($inscription, $dossier->complements);
-        if (! in_array($decision['code'], ['admis', 'non_admis'], true)) {
+        if (! in_array($decision['code'], ['admis', 'non_admis', 'autorise_soutenir'], true)) {
             throw new InvalidArgumentException('Aucune décision pour '.$inscription->annee.' '.$inscription->niveau.' : transcrivez celle du PV signé.');
         }
         $this->enRegle($dossier);
 
         $ues = self::ues($resultats, $retenus);
         $moyenne = self::moyenne($inscription, $dossier->complements);
-        $libelleDecision = $decision['code'] === 'admis' ? 'Admis' : 'Non admis';
+        $libelleDecision = match ($decision['code']) {
+            'admis' => 'Admis',
+            'autorise_soutenir' => 'Autorisé à soutenir',
+            default => 'Non admis',
+        };
         $source = self::sourceDecision($inscription, $dossier->complements);
         $repriseLe = CarbonImmutable::parse($gel->fin_at ?? $gel->gelee_at)->timezone('Africa/Douala')->format('d/m/Y');
         $creditsAcquis = $inscription->credits_acquis === null ? null : (int) $inscription->credits_acquis;
@@ -165,7 +169,7 @@ final class DocumentsHistoriques
         $creditsNotes = array_sum(array_map(fn (array $u): int => (int) $u['credits'], $acquises));
         $mgp = $creditsNotes === 0 ? null
             : round(array_sum(array_map(fn (array $u): float => (RegleEvaluation::gradeNational((float) $u['note'])['points'] ?? 0.0) * (int) $u['credits'], $acquises)) / $creditsNotes, 2);
-        $mention = $decision['code'] === 'admis' && $moyenne !== null ? (RegleEvaluation::gradeNational($moyenne)['appreciation'] ?? null) : null;
+        $mention = in_array($decision['code'], ['admis', 'autorise_soutenir'], true) && $moyenne !== null ? (RegleEvaluation::gradeNational($moyenne)['appreciation'] ?? null) : null;
 
         return [
             'dossier' => $dossier, 'inscription' => $inscription, 'naissance' => $neLe.($lieu !== null ? ' à '.$lieu : ''),

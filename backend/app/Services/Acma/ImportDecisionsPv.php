@@ -246,12 +246,13 @@ final class ImportDecisionsPv
         return mb_strtoupper(trim($valeur));
     }
 
-    /** « admis », « non admis » (ou non_admis, ajourné) ; null si illisible. */
+    /** Décision du PV : AD (admis), AS (autorisé à soutenir), AJ (ajourné, non admis), en sigle ou en toutes lettres ; null si illisible. */
     private static function decision(string $valeur): ?string
     {
-        return match (Str::of($valeur)->ascii()->lower()->replaceMatches('/[\s_\-]+/', '')->toString()) {
-            'admis', 'admise' => 'admis',
-            'nonadmis', 'nonadmise', 'ajourne', 'ajournee' => 'non_admis',
+        return match (Str::of($valeur)->ascii()->lower()->replaceMatches('/[\s_\-\(\)\.]+/', '')->toString()) {
+            'admis', 'admise', 'ad' => 'admis',
+            'as', 'autoriseasoutenir', 'autoriseeasoutenir' => 'autorise_soutenir',
+            'nonadmis', 'nonadmise', 'ajourne', 'ajournee', 'aj' => 'non_admis',
             default => null,
         };
     }

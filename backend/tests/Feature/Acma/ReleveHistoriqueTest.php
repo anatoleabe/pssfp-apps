@@ -86,7 +86,7 @@ it('délivre un relevé numéroté, scellé, au format officiel, et rend le mêm
         ->and($this->service->obtenir($inscription, $this->admin)->id)->toBe($document->id);
     // Même rendu que le relevé officiel, sans grade ni mention (Q12).
     $html = view('pdf.lmd.releve-historique', ['releve' => $donnees['releve'], 'numero' => $document->numero, 'code' => 'X', 'url' => 'u', 'qr' => '', 'edite_le' => now()])->render();
-    expect($html)->toContain('Le Chef de la scolarité')->toContain(e('Établi d\'après les archives du logiciel ACMA'))
+    expect($html)->toContain('Le Doyen')->toContain('The Dean')->toContain(e('Établi d\'après les archives du logiciel ACMA'))
         ->toContain('RELEVÉ DE NOTES')->toContain('FINANCES PUBLIQUES')->toContain('Option')
         ->toContain('Il n\'est délivré qu\'un seul exemplaire');
 
@@ -255,4 +255,16 @@ it('laisse l\'administrateur accorder la délivrance à la scolarité depuis les
     app(PermissionRegistrar::class)->forgetCachedPermissions();
 
     expect($this->service->obtenir($inscription, $this->responsable->fresh())->numero)->toBe('RH-2024-000001');
+});
+
+it('transcrit et imprime « autorisé à soutenir » (AS) pour un M2 dont la partie écrite est acquise', function (): void {
+    ($this->geler)();
+    $inscription = ($this->inscription)('90EFP015|2025-2026|GTFP5');
+    app(ArchivesAcma::class)->transcrireDecision($inscription, 'autorise_soutenir', '13,72', false, 'PV n° 4/2026', 'PV annuel de synthèse du M2 signé', $this->responsable);
+
+    $donnees = $this->service->donnees($inscription);
+    expect($donnees['decision'])->toBe('Autorisé à soutenir')
+        ->and($donnees['releve']['totaux']['decision'])->toBe('Autorisé à soutenir')
+        ->and($donnees['releve']['totaux']['mention'])->toBe(RegleEvaluation::gradeNational(13.72)['appreciation'])
+        ->and(ArchivesAcma::decision($inscription)['libelle'])->toStartWith('Autorisé à soutenir — décision transcrite du PV n° 4/2026');
 });

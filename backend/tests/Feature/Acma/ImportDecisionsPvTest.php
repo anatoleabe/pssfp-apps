@@ -157,3 +157,18 @@ it('n\'écrit jamais deux fois la même décision, même si deux imports se croi
         ->toThrow(InvalidArgumentException::class, 'relancez l\'import');
     expect(AcmaComplement::query()->count())->toBe(2);
 });
+
+it('lit les sigles des PV : AD, AS et AJ', function (): void {
+    $apercu = $this->import->apercu('2025-2026', 'M2', [
+        ['ligne' => 2, 'matricule' => '90EFP015', 'decision' => 'AS', 'moyenne' => '13,72'],
+        ['ligne' => 3, 'matricule' => '24EFP917', 'decision' => 'AJ', 'moyenne' => '11,68'],
+        ['ligne' => 4, 'matricule' => '90EFP001', 'decision' => 'A.D.', 'moyenne' => '15'],
+    ]);
+
+    expect(collect($apercu['lignes'])->pluck('decision', 'matricule')->all())
+        ->toBe(['90EFP015' => 'autorise_soutenir', '24EFP917' => 'non_admis', '90EFP001' => 'admis'])
+        ->and($apercu['comptes']['a_transcrire'])->toBe(3);
+    $this->import->enregistrer('2025-2026', 'M2', [['ligne' => 2, 'matricule' => '90EFP015', 'decision' => 'AS', 'moyenne' => '13,72']],
+        'PV n° 4/2026', 'PV annuel de synthèse du M2 signé', $this->responsable);
+    expect(ArchivesAcma::decision(AcmaInscription::query()->where('cle_source', '90EFP015|2025-2026|GTFP5')->firstOrFail())['code'])->toBe('autorise_soutenir');
+});
