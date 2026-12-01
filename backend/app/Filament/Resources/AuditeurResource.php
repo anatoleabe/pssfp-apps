@@ -15,6 +15,7 @@ use App\Filament\Resources\CandidatureResource\DocumentsAuditeursActions;
 use App\Filament\Resources\CandidatureResource\IdentifiantsMoodleActions;
 use App\Livewire\HistoriqueAuditeur;
 use App\Livewire\NotesAcmaAuditeur;
+use App\Livewire\ProfilAcademiqueVue;
 use App\Models\AcmaDossier;
 use App\Models\AcmaInscription;
 use App\Models\Auditeur;
@@ -260,6 +261,13 @@ class AuditeurResource extends Resource
                                 Infolists\Components\Livewire::make(NotesAcmaAuditeur::class, fn (Auditeur $record): array => ['auditeur' => $record])
                                     ->key('notes-acma')->lazy(),
                             ]),
+                    ]),
+                // Profil académique (spec du profil, étape 3) : administrateur et scolarité, chargé après la fiche.
+                Infolists\Components\Tabs\Tab::make('Profil académique')->icon('heroicon-o-chart-bar')
+                    ->visible(fn (): bool => ProfilAcademiqueVue::peutVoirProfil())
+                    ->schema([
+                        Infolists\Components\Livewire::make(ProfilAcademiqueVue::class, fn (Auditeur $record): array => ['auditeur' => $record])
+                            ->key('profil-academique')->lazy(),
                     ]),
                 Infolists\Components\Tabs\Tab::make('Documents')->icon('heroicon-o-document-text')
                     ->visible(fn (): bool => (bool) auth()->user()?->can(PermissionsLmd::CONSULTER))

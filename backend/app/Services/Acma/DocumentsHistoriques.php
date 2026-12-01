@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services\Acma;
 
-use App\Models\AcmaComplement;
 use App\Models\AcmaDossier;
 use App\Models\AcmaInscription;
 use App\Models\AcmaResultatUe;
 use App\Models\DocumentDelivre;
 use App\Models\RegleEvaluation;
 use App\Models\User;
+use App\Services\Lmd\CalculProfil;
 use App\Services\Lmd\DocumentsOfficiels;
 use App\Services\Lmd\PermissionsLmd;
 use App\Services\Lmd\PresentationReleve;
@@ -19,7 +19,6 @@ use App\Support\Journaux;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
@@ -29,7 +28,7 @@ use SimpleSoftwareIO\QrCode\Facades\QrCode;
  *
  * Même scellement que les documents officiels : numéro `RH-AAAA-NNNNNN`, code de vérification, fichier conservé et
  * son empreinte ; un second appel rend le même document. Délivrés seulement sur l'archive gelée : un relevé scellé ne
- * doit plus changer. Pas de grade ni de mention (Q12), jamais de moyenne recalculée.
+ * doit plus changer. Grades, MGP et mention selon la grille nationale (P1), jamais de moyenne recalculée.
  */
 final class DocumentsHistoriques
 {
@@ -152,24 +151,20 @@ final class DocumentsHistoriques
         }
         $this->enRegle($dossier);
 
-        $ues = self::ues($resultats, $retenus);
-        $moyenne = self::moyenne($inscription, $dossier->complements);
+        $ues = TranchesArchive::ues($resultats, $retenus);
+        $moyenne = TranchesArchive::moyenne($inscription, $dossier->complements);
         $libelleDecision = match ($decision['code']) {
             'admis' => 'Admis',
             'autorise_soutenir' => 'Autorisé à soutenir',
             default => 'Non admis',
         };
-        $source = self::sourceDecision($inscription, $dossier->complements);
+        $source = TranchesArchive::sourceDecision($inscription, $dossier->complements);
         $repriseLe = CarbonImmutable::parse($gel->fin_at ?? $gel->gelee_at)->timezone('Africa/Douala')->format('d/m/Y');
         $creditsAcquis = $inscription->credits_acquis === null ? null : (int) $inscription->credits_acquis;
         $creditsProgramme = $inscription->credits_programme === null ? null : (int) $inscription->credits_programme;
-        // Grille nationale (P1) : grade de chaque UE, MGP sur les UE acquises pondérée par leurs crédits (comme
-        // CalculScenario), mention d'après la moyenne quand l'année est admise.
-        $acquises = array_filter($ues, fn (array $u): bool => $u['acquise'] && $u['note'] !== null && (int) $u['credits'] > 0);
-        $creditsNotes = array_sum(array_map(fn (array $u): int => (int) $u['credits'], $acquises));
-        $mgp = $creditsNotes === 0 ? null
-            : round(array_sum(array_map(fn (array $u): float => (RegleEvaluation::gradeNational((float) $u['note'])['points'] ?? 0.0) * (int) $u['credits'], $acquises)) / $creditsNotes, 2);
-        $mention = in_array($decision['code'], ['admis', 'autorise_soutenir'], true) && $moyenne !== null ? (RegleEvaluation::gradeNational($moyenne)['appreciation'] ?? null) : null;
+        // Grille nationale (P1) : grade de chaque UE ; MGP et mention calculées comme au profil académique.
+        $mgp = CalculProfil::mgp(TranchesArchive::lignes($ues));
+        $mention = CalculProfil::mention($moyenne, $decision['code']);
 
         return [
             'dossier' => $dossier, 'inscription' => $inscription, 'naissance' => $neLe.($lieu !== null ? ' à '.$lieu : ''),
@@ -201,11 +196,12 @@ final class DocumentsHistoriques
     }
 
     /**
-     * Date et lieu de naissance sûrs : complément, sinon date complète d'ACMA ni « vers » ni « à vérifier ».
+     * Date et lieu de naissance sûrs : complément, sinon date complète d'ACMA ni « vers » ni « à vérifier ». Partagée avec
+     * le profil académique délivré d'un ancien sans compte.
      *
      * @return array{0: string, 1: ?string} date, lieu
      */
-    private static function naissance(AcmaDossier $dossier): array
+    public static function naissance(AcmaDossier $dossier): array
     {
         $complement = $dossier->complements->where('champ', 'date_naissance')->sortByDesc('id')->first();
         $date = $complement !== null ? CarbonImmutable::parse($complement->valeur)
@@ -224,51 +220,6 @@ final class DocumentsHistoriques
         if ($inscription !== null && ! $this->officiels->enRegle($inscription)) {
             throw new InvalidArgumentException('Une échéance des frais de scolarité de cet auditeur est en retard : le relevé est retenu, sauf levée de la restriction depuis sa fiche.');
         }
-    }
-
-    /**
-     * @param  Collection<int, AcmaResultatUe>  $resultats
-     * @param  list<int>  $retenus  résultats retenus en cas de conflit
-     * @return list<array{semestre: string, code: string, intitule: string, intitule_en: ?string, credits: ?int, note: ?float, session: string, acquise: bool}>
-     */
-    private static function ues(Collection $resultats, array $retenus): array
-    {
-        return $resultats
-            ->filter(fn (AcmaResultatUe $r): bool => ! $r->en_conflit || in_array($r->id, $retenus, true))
-            ->sortBy(fn (AcmaResultatUe $r): string => sprintf('%02d|%s', (int) $r->unite?->semestre, $r->unite?->code_ue))
-            ->map(fn (AcmaResultatUe $r): array => [
-                'semestre' => $r->unite?->semestre ? 'S'.$r->unite->semestre : '—',
-                'code' => (string) ($r->unite?->code_ue ?? '—'),
-                'intitule' => (string) ($r->unite?->intitule_fr ?? '—'),
-                'intitule_en' => filled($r->unite?->intitule_en) ? (string) $r->unite->intitule_en : null,
-                'credits' => $r->credits === null ? null : (int) $r->credits,
-                'note' => $r->moyenne === null ? null : (float) $r->moyenne,
-                'session' => $r->session === 'rattrapage' ? 'Rattrapage' : 'Normale',
-                'acquise' => (bool) $r->acquise,
-            ])->values()->all();
-    }
-
-    /**
-     * Moyenne du PV transcrit, sinon celle enregistrée dans ACMA, sinon aucune : jamais la moyenne recalculée.
-     *
-     * @param  Collection<int, AcmaComplement>  $complements
-     */
-    private static function moyenne(AcmaInscription $inscription, Collection $complements): ?float
-    {
-        $pv = $complements->where('champ', 'moyenne')->where('inscription_id', $inscription->id)->sortByDesc('id')->first();
-        if ($pv !== null && $pv->valeur !== ArchivesAcma::SANS_MOYENNE) {
-            return (float) $pv->valeur;
-        }
-
-        return $inscription->moyenneEnregistree();
-    }
-
-    /** @param  Collection<int, AcmaComplement>  $complements */
-    private static function sourceDecision(AcmaInscription $inscription, Collection $complements): string
-    {
-        $pv = $complements->where('champ', 'decision')->where('inscription_id', $inscription->id)->sortByDesc('id')->first();
-
-        return $pv === null ? 'décision enregistrée dans ACMA' : 'décision transcrite du '.$pv->piece_reference;
     }
 
     /** @param  array<string, mixed>  $donnees */

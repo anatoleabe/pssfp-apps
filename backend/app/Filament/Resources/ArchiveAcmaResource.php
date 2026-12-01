@@ -8,6 +8,7 @@ use App\Filament\Concerns\RestrictedToModule;
 use App\Filament\Navigation\GroupeNavigation;
 use App\Filament\Resources\ArchiveAcmaResource\Pages;
 use App\Filament\Resources\ArchiveAcmaResource\RelationManagers;
+use App\Livewire\ProfilAcademiqueVue;
 use App\Models\AcmaComplement;
 use App\Models\AcmaDocument;
 use App\Models\AcmaDossier;
@@ -143,6 +144,10 @@ class ArchiveAcmaResource extends Resource
                                     $record->deux_niveaux_meme_annee ? ['Deux niveaux la même année'] : [],
                                 )) ?: '—'),
                         ]),
+                ]),
+                Infolists\Components\Tabs\Tab::make('Profil académique')->visible(fn (): bool => ProfilAcademiqueVue::peutVoirProfil())->schema([
+                    Infolists\Components\Livewire::make(ProfilAcademiqueVue::class, fn (AcmaDossier $record): array => ['dossier' => $record])
+                        ->key('profil-academique')->lazy(),
                 ]),
                 Infolists\Components\Tabs\Tab::make('Paiements')->schema([
                     Infolists\Components\TextEntry::make('avertissement_paiements')->hiddenLabel()
