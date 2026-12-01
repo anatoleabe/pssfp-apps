@@ -13,6 +13,7 @@ use App\Filament\Resources\AuditeurResource\RelationManagers\VersementsRelationM
 use App\Filament\Resources\CandidatureResource\ComptesEcampusActions;
 use App\Filament\Resources\CandidatureResource\DocumentsAuditeursActions;
 use App\Filament\Resources\CandidatureResource\IdentifiantsMoodleActions;
+use App\Livewire\HistoriqueAuditeur;
 use App\Models\AcmaDossier;
 use App\Models\AcmaInscription;
 use App\Models\Auditeur;
@@ -203,8 +204,9 @@ class AuditeurResource extends Resource
                             Infolists\Components\ViewEntry::make('situation')->hiddenLabel()->view('filament.scolarite.situation'),
                         ]),
                     // La liste des versements et des reçus, avec ses gestes, dans l'onglet (auparavant sous la fiche).
+                    // Chargée après la fiche (rapidité, 01/12/2026) : 151 Ko sur les 520 Ko d'une fiche en prod.
                     Infolists\Components\Livewire::make(VersementsRelationManager::class, fn (Auditeur $record): array => ['ownerRecord' => $record, 'pageClass' => Pages\ViewAuditeur::class])
-                        ->key('versements')
+                        ->key('versements')->lazy()
                         ->visible(fn (Auditeur $record): bool => VersementsRelationManager::canViewForRecord($record, Pages\ViewAuditeur::class)),
                 ]),
                 Infolists\Components\Tabs\Tab::make('Parcours et notes')->icon('heroicon-o-academic-cap')
@@ -288,7 +290,8 @@ class AuditeurResource extends Resource
                     Infolists\Components\Section::make('Historique')
                         ->description('Les 100 dernières entrées du journal : fiche, inscriptions, versements et dossier.')
                         ->schema([
-                            Infolists\Components\ViewEntry::make('historique')->hiddenLabel()->view('filament.scolarite.historique'),
+                            Infolists\Components\Livewire::make(HistoriqueAuditeur::class, fn (Auditeur $record): array => ['auditeur' => $record])
+                                ->key('historique')->lazy(),
                         ]),
                 ]),
             ]),
