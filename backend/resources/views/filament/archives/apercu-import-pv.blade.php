@@ -34,7 +34,7 @@
                     <h3 class="font-semibold">{{ $libelle }}</h3>
                     <ul role="list" class="flex flex-wrap gap-x-4 font-mono text-xs text-gray-700 dark:text-gray-200">
                         @foreach (array_slice($lignes, 0, $limite) as $l)
-                            <li>ligne {{ $l['ligne'] }} : {{ $l['matricule'] !== '' ? $l['matricule'] : '(vide)' }}</li>
+                            <li>ligne {{ $l['ligne'] }} : {{ $l['matricule'] !== '' ? $l['matricule'] : '(vide)' }}{{ $code === 'ambigu' ? ' (ACMA : '.implode(', ', $l['options']).')' : '' }}</li>
                         @endforeach
                         @if (count($lignes) > $limite)
                             <li>… et {{ count($lignes) - $limite }} autres</li>

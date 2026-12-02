@@ -117,10 +117,11 @@ C'est une action d'en-tête de « Archives ACMA » : « Importer les décisions 
 - année et niveau ;
 - référence du PV signé (obligatoire) ;
 - motif (obligatoire, minimum habituel) ;
-- fichier Excel ou CSV à trois colonnes :
+- fichier Excel ou CSV à quatre colonnes :
   - `matricule` ;
   - `decision`, qui vaut `admis` ou `non admis` ;
-  - `moyenne`, facultative, sur 20, la virgule étant acceptée.
+  - `moyenne`, facultative, sur 20, la virgule étant acceptée ;
+  - `option`, facultative (`ACFP`, `EPGP`, `FFCP`, `MPP`, `GTFP`, `TC`) : nécessaire quand ACMA porte plusieurs inscriptions la même année (02/12/2026). `AC` et `GTFPL` sont acceptés.
 - Taille maximale : 2 000 lignes, et la limite d'envoi de la production (10 Mo).
 - Un modèle de fichier est téléchargeable depuis l'action.
 
@@ -132,6 +133,7 @@ C'est une action d'en-tête de « Archives ACMA » : « Importer les décisions 
 | déjà identique | ACMA a la même décision : rien à faire |
 | différente d'ACMA | ACMA a une autre décision : **rien n'est changé**, ligne listée pour arbitrage |
 | déjà transcrite | une transcription existe déjà : rien n'est changé |
+| option à préciser | plusieurs inscriptions sans option dans la ligne, ou option absente d'ACMA : **rien n'est changé**, les options d'ACMA sont montrées |
 | matricule inconnu pour cette année et ce niveau | ligne refusée |
 | ligne invalide | décision ou moyenne illisible : ligne refusée |
 | en double | même matricule deux fois dans le fichier : les deux lignes sont refusées |
