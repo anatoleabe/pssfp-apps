@@ -40,7 +40,12 @@ export function FormulaireRequete({ options, documentChoisi }: { options: MesReq
   async function deposer(e: FormEvent<HTMLFormElement>): Promise<void> {
     e.preventDefault();
     setErreur(null);
-    const form = new FormData(e.currentTarget);
+    const formulaire = e.currentTarget;
+    const form = new FormData(formulaire);
+    // Un champ de fichiers laissé vide envoie une pièce vide : elle serait refusée.
+    const pieces = form.getAll('pieces[]').filter((p): p is File => p instanceof File && p.size > 0);
+    form.delete('pieces[]');
+    pieces.forEach((p) => form.append('pieces[]', p));
     form.set('type', type);
     if (type === 'note' && choisie) {
       form.set('ecue', choisie.ecue);
@@ -64,7 +69,7 @@ export function FormulaireRequete({ options, documentChoisi }: { options: MesReq
         return;
       }
       setAccuse(payload.data);
-      e.currentTarget?.reset();
+      formulaire.reset();
       setCible('');
       setDocumentDemande('');
       router.refresh();

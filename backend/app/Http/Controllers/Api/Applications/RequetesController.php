@@ -30,6 +30,18 @@ final class RequetesController extends Controller
 {
     private const SANS_CACHE = ['Cache-Control' => 'no-store, private', 'Pragma' => 'no-cache'];
 
+    /** Lus par l'auditeur : jamais la clé technique de la règle. */
+    private const MESSAGES = [
+        'description.required' => 'Expliquez votre requête.',
+        'description.min' => 'Expliquez votre requête en 10 caractères au moins.',
+        'description.max' => 'L\'explication dépasse 2 000 caractères.',
+        'pieces.max' => 'Joignez cinq pièces au plus.',
+        'pieces.*.file' => 'Une pièce jointe est illisible.',
+        'pieces.*.uploaded' => 'Une pièce jointe n\'a pas pu être reçue : 5 Mo au plus chacune.',
+        'pieces.*.max' => 'Une pièce jointe dépasse 5 Mo.',
+        'pieces.*.mimetypes' => 'Les pièces jointes sont en PDF, JPEG ou PNG.',
+    ];
+
     public function __construct(private readonly DossierAuditeurConnecte $dossiers, private readonly Requetes $requetes,
         private readonly DemandesOfficielles $officielles, private readonly DocumentsOfficiels $documents) {}
 
@@ -89,8 +101,9 @@ final class RequetesController extends Controller
             'reference' => ['nullable', 'uuid'],
             'description' => ['required', 'string', 'min:10', 'max:2000'],
             'pieces' => ['nullable', 'array', 'max:5'],
-            'pieces.*' => ['file', 'max:5120', 'mimetypes:application/pdf,image/jpeg,image/png'],
-        ]);
+            // Un champ laissé vide peut arriver comme une pièce nulle : elle est ignorée.
+            'pieces.*' => ['nullable', 'file', 'max:5120', 'mimetypes:application/pdf,image/jpeg,image/png'],
+        ], self::MESSAGES);
         $ecue = collect($this->requetes->cibles($auditeur))->first(fn (array $c): bool => $c['ecue']->code === ($data['ecue'] ?? null))['ecue'] ?? null;
 
         try {
