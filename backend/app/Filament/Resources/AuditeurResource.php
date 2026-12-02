@@ -13,6 +13,9 @@ use App\Filament\Resources\AuditeurResource\RelationManagers\VersementsRelationM
 use App\Filament\Resources\CandidatureResource\ComptesEcampusActions;
 use App\Filament\Resources\CandidatureResource\DocumentsAuditeursActions;
 use App\Filament\Resources\CandidatureResource\IdentifiantsMoodleActions;
+use App\Livewire\HistoriqueAuditeur;
+use App\Livewire\NotesAcmaAuditeur;
+use App\Livewire\ProfilAcademiqueVue;
 use App\Models\AcmaDossier;
 use App\Models\AcmaInscription;
 use App\Models\Auditeur;
@@ -24,6 +27,7 @@ use App\Services\Acma\ArchivesAcma;
 use App\Services\DocumentsAuditeurs\ParametresLettres;
 use App\Services\Lmd\PermissionsLmd;
 use App\Services\Scolarite\AccesEcampus;
+use App\Services\Scolarite\AnneeEnCours;
 use App\Services\Scolarite\LibelleSituation;
 use App\Support\BelongsToModule;
 use Filament\Actions\MountableAction;
@@ -70,6 +74,9 @@ class AuditeurResource extends Resource
 
     public static function table(Table $table): Table
     {
+        // Lue une fois (réglage en cache), pas à chaque ligne.
+        $anneeEnCours = AnneeEnCours::annee();
+
         return $table
             ->defaultSort('id', 'desc')
             ->columns([
@@ -79,7 +86,9 @@ class AuditeurResource extends Resource
                     ->getStateUsing(fn (Auditeur $record): string => trim(mb_strtoupper((string) $record->candidature?->nom).' '.$record->candidature?->prenom)),
                 Tables\Columns\TextColumn::make('candidature.campagne.promotion_numero')->label('Promotion')
                     ->formatStateUsing(fn ($state): string => $state === null ? '—' : $state.'e'),
-                Tables\Columns\TextColumn::make('inscriptionCourante.niveau')->label('Niveau')->placeholder('—'),
+                Tables\Columns\TextColumn::make('inscriptionCourante.niveau')->label('Niveau')->placeholder('—')
+                    // Dernière inscription : son année est rappelée quand ce n'est pas l'année en cours (30/11/2026).
+                    ->description(fn (Auditeur $record): ?string => ($a = $record->inscriptionCourante?->annee_academique) !== null && $a !== $anneeEnCours ? $a : null),
                 Tables\Columns\TextColumn::make('verse')->label('Versé')->alignEnd()
                     ->getStateUsing(fn (Auditeur $record): ?string => ($s = $record->inscriptionCourante?->situation()) === null ? null : LibelleSituation::fcfa($s->verse))
                     // Versements à confirmer par la scolarité (15/11/2026) : ils ne comptent pas encore pour la situation.
@@ -108,7 +117,7 @@ class AuditeurResource extends Resource
                     ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null) ? $query
                         : $query->whereHas('candidature', fn (Builder $c) => $c->where('campagne_id', $data['value']))),
                 Tables\Filters\SelectFilter::make('statut')->label('Statut')->options(Auditeur::STATUTS),
-                Tables\Filters\SelectFilter::make('niveau')->label('Niveau')->options(BaremeScolarite::NIVEAUX)
+                Tables\Filters\SelectFilter::make('niveau')->label('Niveau (dernière inscription)')->options(BaremeScolarite::NIVEAUX)
                     ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null) ? $query
                         : $query->whereHas('inscriptionCourante', fn (Builder $i) => $i->where('niveau', $data['value']))),
                 Tables\Filters\SelectFilter::make('situation')->label('Situation')
@@ -138,7 +147,7 @@ class AuditeurResource extends Resource
                 AuditeurResource\EtiquettesActions::filtre(),
             ])
             ->actions([
-                Tables\Actions\ViewAction::make()->label('Fiche'),
+                AuditeurResource\MenuLigne::actions(),
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
@@ -170,7 +179,7 @@ class AuditeurResource extends Resource
                         Infolists\Components\TextEntry::make('candidature.phone_e164')->label('Téléphone'),
                         Infolists\Components\TextEntry::make('candidature.campagne.promotion_numero')->label('Promotion')
                             ->formatStateUsing(fn ($state): string => $state.'e promotion'),
-                        Infolists\Components\TextEntry::make('candidature.specialite')->label('Spécialité')->placeholder('—'),
+                        AuditeurResource\SpecialiteActions::entree(),
                         Infolists\Components\TextEntry::make('candidature.withdrawn_at')->label('Dossier de candidature')
                             ->getStateUsing(fn (Auditeur $record): string => $record->candidature?->withdrawn_at === null ? 'En cours' : 'Retiré le '.$record->candidature->withdrawn_at->timezone('Africa/Douala')->format('d/m/Y'))
                             ->badge()->color(fn (Auditeur $record): string => $record->candidature?->withdrawn_at === null ? 'success' : 'gray'),
@@ -197,8 +206,9 @@ class AuditeurResource extends Resource
                             Infolists\Components\ViewEntry::make('situation')->hiddenLabel()->view('filament.scolarite.situation'),
                         ]),
                     // La liste des versements et des reçus, avec ses gestes, dans l'onglet (auparavant sous la fiche).
+                    // Chargée après la fiche (rapidité, 01/12/2026) : 151 Ko sur les 520 Ko d'une fiche en prod.
                     Infolists\Components\Livewire::make(VersementsRelationManager::class, fn (Auditeur $record): array => ['ownerRecord' => $record, 'pageClass' => Pages\ViewAuditeur::class])
-                        ->key('versements')
+                        ->key('versements')->lazy()
                         ->visible(fn (Auditeur $record): bool => VersementsRelationManager::canViewForRecord($record, Pages\ViewAuditeur::class)),
                 ]),
                 Infolists\Components\Tabs\Tab::make('Parcours et notes')->icon('heroicon-o-academic-cap')
@@ -247,7 +257,17 @@ class AuditeurResource extends Resource
                                                     .($i->credits_acquis === null ? '' : ', crédits '.$i->credits_acquis.' / '.($i->credits_programme ?? '?')))
                                                 ->values()->all()),
                                     ]),
+                                // Lot 15e : notes par UE, chargées après la fiche.
+                                Infolists\Components\Livewire::make(NotesAcmaAuditeur::class, fn (Auditeur $record): array => ['auditeur' => $record])
+                                    ->key('notes-acma')->lazy(),
                             ]),
+                    ]),
+                // Profil académique (spec du profil, étape 3) : administrateur et scolarité, chargé après la fiche.
+                Infolists\Components\Tabs\Tab::make('Profil académique')->icon('heroicon-o-chart-bar')
+                    ->visible(fn (): bool => ProfilAcademiqueVue::peutVoirProfil())
+                    ->schema([
+                        Infolists\Components\Livewire::make(ProfilAcademiqueVue::class, fn (Auditeur $record): array => ['auditeur' => $record])
+                            ->key('profil-academique')->lazy(),
                     ]),
                 Infolists\Components\Tabs\Tab::make('Documents')->icon('heroicon-o-document-text')
                     ->visible(fn (): bool => (bool) auth()->user()?->can(PermissionsLmd::CONSULTER))
@@ -282,7 +302,8 @@ class AuditeurResource extends Resource
                     Infolists\Components\Section::make('Historique')
                         ->description('Les 100 dernières entrées du journal : fiche, inscriptions, versements et dossier.')
                         ->schema([
-                            Infolists\Components\ViewEntry::make('historique')->hiddenLabel()->view('filament.scolarite.historique'),
+                            Infolists\Components\Livewire::make(HistoriqueAuditeur::class, fn (Auditeur $record): array => ['auditeur' => $record])
+                                ->key('historique')->lazy(),
                         ]),
                 ]),
             ]),

@@ -488,7 +488,9 @@ describe('fiche en onglets et recherche unique (lot 32)', function (): void {
 
         $this->get(ViewAuditeur::getUrl(['record' => $this->fiche->getRouteKey()]))->assertOk()
             ->assertSee('Reste à payer : ')->assertSee('eCampus : ')
-            ->assertSeeInOrder(['Identité', 'Finances', 'Parcours et notes', 'Documents', 'Accès eCampus', 'Historique'])
+            ->assertSeeInOrder(['Identité', 'Finances', 'Parcours et notes', 'Documents', 'Accès eCampus', 'Historique']);
+        // La liste des versements de l'onglet Finances se charge après la fiche (rapidité, 01/12/2026).
+        $this->livewire(VersementsRelationManager::class, ['ownerRecord' => $this->fiche, 'pageClass' => ViewAuditeur::class])
             ->assertSee('BOR-ONGLET');
 
         $page = $this->livewire(ViewAuditeur::class, ['record' => $this->fiche->getRouteKey()]);

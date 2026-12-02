@@ -10,6 +10,8 @@
 |---|---|---|
 | `deploy/deploy.sh` | pipeline `make deploy` (pull → composer → migrate → builds → reloads) | exécuté depuis `/var/www/pssfp` |
 | `pm2/ecosystem.config.js` | frontend :6001 + candidature :6003 (library commentée) | `pm2 start … && pm2 save && pm2 startup` |
+| `pm2/surveillance.sh` | **CRITIQUE** : relance une app pm2 laissée `errored`/`stopped` ou muette sur son port (incident du 25/11/2026 : pssfp.org en 502 cinq jours). Prévoir aussi dans l'ecosystem de prod, pour chaque app Next : `kill_timeout: 10000` et `env.LD_PRELOAD: "/usr/lib/x86_64-linux-gnu/libjemalloc.so.2"` (paquet `libjemalloc2` ; sans jemalloc, chaque encodage d'image AVIF par sharp retient ~12 Mo de mémoire native) | crontab de `pssfp` : `* * * * * /var/www/pssfp/app/infra/pm2/surveillance.sh` |
+| `php/98-pssfp-opcache.ini` | tampon des chaînes d'opcache à 32 Mo (plein à 8 Mo, mesuré le 01/12/2026) | `/etc/php/8.3/fpm/conf.d/` + `systemctl reload php8.3-fpm` |
 | `php/99-pssfp-uploads.ini` | **CRITIQUE** : limites d'envoi (10 Mo par fichier, 12 Mo par requête) — sans lui, PHP s'arrête à 2 Mo | `/etc/php/8.3/fpm/conf.d/` + `systemctl reload php8.3-fpm` |
 | `nginx/pssfp.org.conf` | vhost site (proxy :6001, CSP, HSTS) | `/etc/nginx/sites-available/` + symlink |
 | `nginx/apply.pssfp.org.conf` | vhost candidature (proxy :6003, no-store PII, CSP Turnstile) | idem |

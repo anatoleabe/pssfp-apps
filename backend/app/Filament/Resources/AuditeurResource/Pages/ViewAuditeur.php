@@ -29,6 +29,7 @@ use App\Services\Scolarite\CompteAuditeur;
 use App\Services\Scolarite\LibelleSituation;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Support\Enums\IconPosition;
 use Throwable;
@@ -64,17 +65,74 @@ class ViewAuditeur extends ViewRecord
         if (in_array($action->getName(), self::ACTIONS_DU_DOSSIER, true)) {
             /** @var Auditeur $auditeur */
             $auditeur = $this->getRecord();
-            $dossier = $auditeur->candidature;
-            // Gestes des admissions : ils exigent aussi l'accès à ce module et le droit de voir
-            // ce dossier, comme depuis les candidatures. Sans dossier (supprimé), rien.
-            // Exception : la scolarité télécharge la lettre d'accès d'un auditeur soldé depuis
-            // sa fiche (13/11/2026) ; l'action garde ses propres contrôles (droits payés, un seul dossier).
-            $parLaScolarite = $action->getName() === 'lettreAccesFoad'
-                && (bool) auth()->user()?->can(DocumentsAuditeurs::PERMISSION_LETTRE_ACCES_DOSSIER);
-            $action->record($dossier)
-                ->hidden(fn (): bool => $dossier === null
-                    || (! $parLaScolarite && (! CandidatureResource::canAccess() || ! CandidatureResource::canView($dossier))));
+            self::rattacherAuDossier($action, $auditeur);
         }
+    }
+
+    public function booted(): void
+    {
+        $this->relierDossier();
+    }
+
+    /**
+     * Arrivée depuis le menu d'une ligne de la liste (`?action=…`) : un geste indisponible pour cet auditeur
+     * (état du dossier, droits) est signalé au lieu de ne rien ouvrir.
+     */
+    public function mount(int|string $record): void
+    {
+        parent::mount($record);
+        $this->relierDossier();
+
+        if (! is_string($this->defaultAction) || $this->defaultAction === '') {
+            return;
+        }
+        // Les gestes de l'en-tête ne sont rangés qu'après mount() (booted) : on les range ici pour les trouver, parmi eux
+        // seulement (getAction() appellerait aussi une méthode de la page du même nom).
+        $this->cacheHeaderActions();
+        $action = $this->cachedActions[$this->defaultAction] ?? null;
+        $indisponible = ! $action instanceof Action || $action->isHidden() || $action->isDisabled();
+        // booted() les range de nouveau et cacheHeaderActions() ajoute : sans cela, l'en-tête s'afficherait en double.
+        $this->cachedHeaderActions = [];
+        if ($indisponible) {
+            Notification::make()->warning()->title('Geste indisponible pour cet auditeur')
+                ->body('Les gestes possibles sont dans le menu « Actions » de la fiche.')->send();
+            // Comme Filament : des tableaux vides, pas null (sinon « null » reste dans l'adresse).
+            $this->defaultAction = [];
+            $this->defaultActionArguments = [];
+        }
+    }
+
+    /**
+     * Le dossier lit l'auditeur de la fiche (01/12/2026) : sans cela, chaque geste lié à l'accès eCampus rechargeait
+     * l'auditeur par son dossier et recomptait ses versements (22 fois par fiche en prod). Rien n'est préchargé ici :
+     * pendant un geste, la situation relue après un versement doit rester celle de la base.
+     */
+    private function relierDossier(): void
+    {
+        $auditeur = $this->getRecord();
+        if ($auditeur instanceof Auditeur) {
+            $auditeur->candidature?->setRelation('auditeur', $auditeur);
+        }
+    }
+
+    /**
+     * Gestes des admissions : leur enregistrement est la candidature de l'auditeur. Ils exigent aussi l'accès à ce module
+     * et le droit de voir ce dossier, comme depuis les candidatures. Sans dossier (supprimé), rien. Exception : la
+     * scolarité télécharge la lettre d'accès d'un auditeur soldé depuis sa fiche (13/11/2026) ; l'action garde ses propres
+     * contrôles (droits payés, un seul dossier). Les autres gestes reçoivent l'auditeur.
+     */
+    public static function rattacherAuDossier(Action $action, Auditeur $auditeur): Action
+    {
+        if (! in_array($action->getName(), self::ACTIONS_DU_DOSSIER, true)) {
+            return $action->record($auditeur);
+        }
+        $dossier = $auditeur->candidature;
+        $parLaScolarite = $action->getName() === 'lettreAccesFoad'
+            && (bool) auth()->user()?->can(DocumentsAuditeurs::PERMISSION_LETTRE_ACCES_DOSSIER);
+
+        return $action->record($dossier)
+            ->hidden(fn (): bool => $dossier === null
+                || (! $parLaScolarite && (! CandidatureResource::canAccess() || ! CandidatureResource::canView($dossier))));
     }
 
     /**
@@ -116,64 +174,75 @@ class ViewAuditeur extends ViewRecord
     {
         return [
             AuditeurActions::enregistrerVersement(),
-            ActionGroup::make([
-                ActionGroup::make([
-                    AuditeurActions::accorderRemise(),
-                    AuditeurActions::extraitCompte(),
-                    DemandeMoratoireActions::demander(),
-                    DemandeMoratoireActions::enAttenteAction(),
-                    AccesAnticipe::debloquer(),
-                    AccesAnticipe::prolonger(),
-                    AccesAnticipe::revoquer(),
-                    AccesAnticipe::voirPiece(),
-                ])->dropdown(false),
-                ActionGroup::make([
-                    AuditeurActions::certificatScolarite(),
-                    DocumentsAdministratifsActions::attestationRecherche(),
-                    DocumentsAdministratifsActions::lettreStage(),
-                    DocumentsAuditeursActions::dossier(Action::make('lettreAdmission'), ParametresLettres::DOCUMENT_ADMISSION),
-                    DocumentsAuditeursActions::dossier(Action::make('lettreAccesFoad'), ParametresLettres::DOCUMENT_ACCES),
-                    LettresSigneesActions::deposer(Action::make('deposerLettreSignee')),
-                    LettresSigneesActions::voir(Action::make('voirLettreSignee')),
-                    LettresSigneesActions::retirer(Action::make('retirerLettreSignee')),
-                ])->dropdown(false),
-                ActionGroup::make([
-                    AuditeurActions::creerInscription(),
-                    AuditeurActions::reinscrire(),
-                    ParcoursActions::inscrire(),
-                    ParcoursActions::changerParcours(),
-                    ParcoursActions::derogationRattrapage(),
-                    ParcoursActions::leverRestriction(),
-                    ParcoursActions::revoquerDocument(),
-                ])->dropdown(false),
-                ActionGroup::make([
-                    ComptesEcampusActions::creer(Action::make('creerCompteEcampus')),
-                    IdentifiantsMoodleActions::consulter(Action::make('identifiantsMoodle')),
-                    IdentifiantsMoodleActions::envoyer(Action::make('envoyerIdentifiantsMoodle')),
-                    CompteEcampusActions::verifier(),
-                    CompteEcampusActions::reinitialiser(),
-                    CompteEcampusActions::ouvrir(),
-                    EspaceCandidatActions::voirEspace(Action::make('voirEspace')),
-                    EspaceCandidatActions::nouveauCode(Action::make('nouveauCode')),
-                    AuditeurActions::renvoyerSms(),
-                    AuditeurActions::envoyerLienLettre(),
-                ])->dropdown(false),
-                ActionGroup::make([
-                    EtiquettesActions::gerer(),
-                    AuditeurActions::changerStatut(),
-                    SuspensionActions::suspendre(),
-                    SuspensionActions::lever(),
-                    SuspensionActions::reessayerEcampus(),
-                    SuspensionActions::voirDemande(),
-                    CorrectionDossierActions::corriger(Action::make('corrigerDossier')),
-                    AjoutRetenuActions::corrigerTelephone(Action::make('corrigerTelephone')),
-                    Action::make('dossier')
-                        ->label('Dossier de candidature')
-                        ->icon('heroicon-o-document-magnifying-glass')
-                        ->visible(fn (Auditeur $record): bool => $record->candidature !== null && CandidatureResource::canView($record->candidature))
-                        ->url(fn (Auditeur $record): string => CandidatureResource::getUrl('view', ['record' => $record->candidature])),
-                ])->dropdown(false),
-            ])->label('Actions')->icon('heroicon-m-chevron-down')->iconPosition(IconPosition::After)->button()->color('gray'),
+            ActionGroup::make(array_map(fn (array $gestes): ActionGroup => ActionGroup::make($gestes)->dropdown(false), array_values(self::rubriques())))
+                ->label('Actions')->icon('heroicon-m-chevron-down')->iconPosition(IconPosition::After)->button()->color('gray'),
+        ];
+    }
+
+    /**
+     * Les gestes du menu « Actions », par rubrique. Source unique : la fiche et le menu des lignes de la liste
+     * (AuditeurResource\MenuLigne) les prennent ici.
+     *
+     * @return array<string, list<Action>>
+     */
+    public static function rubriques(): array
+    {
+        return [
+            'Finances' => [
+                AuditeurActions::accorderRemise(),
+                AuditeurActions::extraitCompte(),
+                DemandeMoratoireActions::demander(),
+                DemandeMoratoireActions::enAttenteAction(),
+                AccesAnticipe::debloquer(),
+                AccesAnticipe::prolonger(),
+                AccesAnticipe::revoquer(),
+                AccesAnticipe::voirPiece(),
+            ],
+            'Documents' => [
+                AuditeurActions::certificatScolarite(),
+                DocumentsAdministratifsActions::attestationRecherche(),
+                DocumentsAdministratifsActions::lettreStage(),
+                DocumentsAuditeursActions::dossier(Action::make('lettreAdmission'), ParametresLettres::DOCUMENT_ADMISSION),
+                DocumentsAuditeursActions::dossier(Action::make('lettreAccesFoad'), ParametresLettres::DOCUMENT_ACCES),
+                LettresSigneesActions::deposer(Action::make('deposerLettreSignee')),
+                LettresSigneesActions::voir(Action::make('voirLettreSignee')),
+                LettresSigneesActions::retirer(Action::make('retirerLettreSignee')),
+            ],
+            'Scolarité' => [
+                AuditeurActions::creerInscription(),
+                AuditeurActions::reinscrire(),
+                ParcoursActions::inscrire(),
+                ParcoursActions::derogationRattrapage(),
+                ParcoursActions::leverRestriction(),
+                ParcoursActions::revoquerDocument(),
+            ],
+            'Accès et messages' => [
+                ComptesEcampusActions::creer(Action::make('creerCompteEcampus')),
+                IdentifiantsMoodleActions::consulter(Action::make('identifiantsMoodle')),
+                IdentifiantsMoodleActions::envoyer(Action::make('envoyerIdentifiantsMoodle')),
+                CompteEcampusActions::verifier(),
+                CompteEcampusActions::reinitialiser(),
+                CompteEcampusActions::ouvrir(),
+                EspaceCandidatActions::voirEspace(Action::make('voirEspace')),
+                EspaceCandidatActions::nouveauCode(Action::make('nouveauCode')),
+                AuditeurActions::renvoyerSms(),
+                AuditeurActions::envoyerLienLettre(),
+            ],
+            'Dossier' => [
+                EtiquettesActions::gerer(),
+                AuditeurActions::changerStatut(),
+                SuspensionActions::suspendre(),
+                SuspensionActions::lever(),
+                SuspensionActions::reessayerEcampus(),
+                SuspensionActions::voirDemande(),
+                CorrectionDossierActions::corriger(Action::make('corrigerDossier')),
+                AjoutRetenuActions::corrigerTelephone(Action::make('corrigerTelephone')),
+                Action::make('dossier')
+                    ->label('Dossier de candidature')
+                    ->icon('heroicon-o-document-magnifying-glass')
+                    ->visible(fn (Auditeur $record): bool => $record->candidature !== null && CandidatureResource::canView($record->candidature))
+                    ->url(fn (Auditeur $record): string => CandidatureResource::getUrl('view', ['record' => $record->candidature])),
+            ],
         ];
     }
 }

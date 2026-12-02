@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Filament\Resources\AuditeurResource\Pages\ListAuditeurs;
 use App\Filament\Resources\AuditeurResource\Pages\ViewAuditeur;
+use App\Livewire\HistoriqueAuditeur;
 use App\Models\BaremeScolarite;
 use App\Models\CampagneCandidature;
 use App\Models\Candidature;
@@ -206,7 +207,9 @@ it('signale une échéance dépassée et les relances dans l\'encadré, et trace
 
     ($this->page)()
         ->assertSee('10/11/2026 (dépassée)')
-        ->assertSee('2 relance(s)')
+        ->assertSee('2 relance(s)');
+    // L'historique de la fiche se charge après elle (rapidité, 01/12/2026).
+    $this->livewire(HistoriqueAuditeur::class, ['auditeur' => $this->fiche])
         ->assertSee('Accès anticipé accordé (virement annoncé)');
 });
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources;
 
+use App\Filament\Concerns\BadgeMenuEnCache;
 use App\Filament\Concerns\RestrictedToModule;
 use App\Filament\Navigation\GroupeNavigation;
 use App\Filament\Resources\CandidatureResource\ActionsGroupees;
@@ -50,6 +51,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 #[BelongsToModule('admissions')]
 class CandidatureResource extends Resource
 {
+    use BadgeMenuEnCache;
     use RestrictedToModule;
 
     protected static ?string $model = Candidature::class;

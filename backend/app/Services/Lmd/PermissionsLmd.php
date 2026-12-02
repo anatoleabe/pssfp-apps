@@ -17,7 +17,8 @@ final class PermissionsLmd
 
     public const REGLES = 'lmd.regles';
 
-    public const CHANGER_PARCOURS = 'lmd.parcours_changer';
+    /** Changer la spécialité d'un auditeur ; en M2, son parcours suit (administrateurs, 27/11/2026). */
+    public const CHANGER_SPECIALITE = 'lmd.specialite_changer';
 
     public const NOTES_SAISIR = 'lmd.notes_saisir';
 
@@ -43,6 +44,9 @@ final class PermissionsLmd
     public const DOCUMENTS_REVOQUER = 'lmd.documents_revoquer';
 
     public const DOCUMENTS_LEVER = 'lmd.documents_lever';
+
+    /** Relevés de notes et profils académiques, plateforme et archive (spec du profil académique, P2) : l'administrateur par défaut. */
+    public const RELEVES_PROFILS = 'lmd.releves_profils_delivrer';
 
     /** Délivrer le certificat de scolarité depuis la fiche de l'auditeur (spec lot 25). */
     public const CERTIFICAT_DELIVRER = 'lmd.certificat_delivrer';

@@ -29,6 +29,16 @@ class DocumentDelivre extends Model
 
     public const LETTRE_STAGE = 'lettre_stage';
 
+    /** Relevé de notes d'après l'archive ACMA (lot 15e) : porte l'inscription d'archive, l'auditeur seulement si lié. */
+    public const RELEVE_HISTORIQUE = 'releve_historique';
+
+    /** Profils académiques (spec du profil, étape 4) : portent l'auditeur, ou le dossier d'archive d'un ancien sans compte. */
+    public const PROFIL_SYNTHETIQUE = 'profil_synthetique';
+
+    public const PROFIL_DETAILLE = 'profil_detaille';
+
+    public const PROFILS = [self::PROFIL_SYNTHETIQUE, self::PROFIL_DETAILLE];
+
     /** PV de délibération (lot 16a) : sans auditeur, numéroté par le numéro du PV. */
     public const PV = 'pv_deliberation';
 
@@ -40,10 +50,14 @@ class DocumentDelivre extends Model
         self::PV => 'Procès-verbal de délibération',
         self::ATTESTATION_RECHERCHE => 'Attestation de recherche',
         self::LETTRE_STAGE => 'Lettre de stage',
+        self::RELEVE_HISTORIQUE => 'Relevé de notes (archives)',
+        self::PROFIL_SYNTHETIQUE => 'Profil académique (synthèse)',
+        self::PROFIL_DETAILLE => 'Profil académique (détaillé)',
     ];
 
     public const PREFIXES = [self::RELEVE => 'RN', self::ATTESTATION => 'AR', self::CERTIFICAT => 'CS', self::AUTORISATION_DEPOT => 'AD',
-        self::ATTESTATION_RECHERCHE => 'AT', self::LETTRE_STAGE => 'LS'];
+        self::ATTESTATION_RECHERCHE => 'AT', self::LETTRE_STAGE => 'LS', self::RELEVE_HISTORIQUE => 'RH',
+        self::PROFIL_SYNTHETIQUE => 'PS', self::PROFIL_DETAILLE => 'PD'];
 
     protected $table = 'documents_delivres';
 
@@ -69,6 +83,16 @@ class DocumentDelivre extends Model
     public function inscriptionAnnuelle(): BelongsTo
     {
         return $this->belongsTo(InscriptionAnnuelle::class);
+    }
+
+    public function acmaDossier(): BelongsTo
+    {
+        return $this->belongsTo(AcmaDossier::class);
+    }
+
+    public function acmaInscription(): BelongsTo
+    {
+        return $this->belongsTo(AcmaInscription::class);
     }
 
     public function deliberation(): BelongsTo

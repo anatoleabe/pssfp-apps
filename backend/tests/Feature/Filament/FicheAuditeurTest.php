@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
+use App\Filament\Resources\AuditeurResource;
 use App\Filament\Resources\AuditeurResource\Pages\ListAuditeurs;
 use App\Filament\Resources\AuditeurResource\Pages\ViewAuditeur;
+use App\Livewire\HistoriqueAuditeur;
 use App\Models\Auditeur;
 use App\Models\BaremeScolarite;
 use App\Models\CampagneCandidature;
@@ -16,6 +18,7 @@ use Database\Seeders\DepartementsCamerounSeeder;
 use Database\Seeders\PaysSeeder;
 use Database\Seeders\RegionsCamerounSeeder;
 use Database\Seeders\RolePermissionSeeder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Spatie\Activitylog\Models\Activity;
@@ -86,7 +89,8 @@ it('montre l\'historique de la fiche sans les propriétés du journal', function
     activity('scolarite')->performedOn($this->fiche)->withProperties(['secret' => 'NE-PAS-AFFICHER'])->log('Événement de test');
     $this->actingAs(($this->compte)('scolarite_agent'));
 
-    $this->livewire(ViewAuditeur::class, ['record' => $this->fiche->getRouteKey()])
+    // L'historique se charge après la fiche (rapidité, 01/12/2026) : il est rendu par son propre composant.
+    $this->livewire(HistoriqueAuditeur::class, ['auditeur' => $this->fiche])
         ->assertSee('Événement de test')
         ->assertDontSee('NE-PAS-AFFICHER');
 });
@@ -116,11 +120,11 @@ it('masque les entrées du dossier dans l\'historique à qui ne peut pas l\'ouvr
     activity('scolarite')->performedOn($this->fiche)->log('Entrée de la fiche');
 
     $this->actingAs(($this->compte)('scolarite_agent'));
-    $this->livewire(ViewAuditeur::class, ['record' => $this->fiche->getRouteKey()])
+    $this->livewire(HistoriqueAuditeur::class, ['auditeur' => $this->fiche])
         ->assertSee('Entrée de la fiche')->assertDontSee('Entrée du dossier');
 
     $this->actingAs(($this->compte)('admin'));
-    $this->livewire(ViewAuditeur::class, ['record' => $this->fiche->getRouteKey()])
+    $this->livewire(HistoriqueAuditeur::class, ['auditeur' => $this->fiche])
         ->assertSee('Entrée du dossier');
 });
 
@@ -132,4 +136,28 @@ it('ne signe jamais un chemin de bordereau venu du navigateur', function (): voi
 
     // Le fichier forgé ressort sans aucune adresse signée.
     expect(array_filter((array) $page->instance()->getFormUploadedFiles('mountedActionsData.0.justificatif_path')))->toBe([]);
+});
+
+it('affiche la fiche sans attendre l\'historique ni la liste des versements', function (): void {
+    // Rapidité (01/12/2026) : ces deux onglets faisaient 363 Ko sur 520 Ko d'une fiche en prod.
+    activity('scolarite')->performedOn($this->fiche)->log('Événement différé');
+    $this->actingAs(($this->compte)('admin'));
+    $journal = 0;
+    DB::listen(function ($e) use (&$journal): void {
+        if (str_contains($e->sql, 'from "activity_log"') && str_contains($e->sql, '"subject_type"')) {
+            $journal++;
+        }
+    });
+
+    $this->get(AuditeurResource::getUrl('view', ['record' => $this->fiche]))
+        ->assertOk()
+        ->assertDontSee('Événement différé');
+
+    expect($journal)->toBe(0);
+});
+
+it('refuse l\'historique à qui ne peut pas voir la fiche', function (): void {
+    $this->actingAs(($this->compte)('editor'));
+
+    $this->livewire(HistoriqueAuditeur::class, ['auditeur' => $this->fiche])->assertForbidden();
 });

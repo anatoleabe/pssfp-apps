@@ -6,9 +6,11 @@ namespace App\Filament\Resources\ArchiveAcmaResource\Pages;
 
 use App\Filament\Resources\ArchiveAcmaResource;
 use App\Filament\Resources\ArchiveAcmaResource\ArchiveAcmaActions;
+use App\Filament\Resources\ArchiveAcmaResource\ImportDecisionsPvActions;
+use Filament\Actions\Action;
 use Filament\Resources\Pages\ListRecords;
 
-/** Liste des dossiers d'archive ACMA, et téléchargement des classeurs de la reprise (privés, journalisés). */
+/** Liste des dossiers d'archive ACMA, import des décisions des PV (lot 15e), classeurs de la reprise (privés, journalisés). */
 class ListArchivesAcma extends ListRecords
 {
     protected static string $resource = ArchiveAcmaResource::class;
@@ -21,8 +23,15 @@ class ListArchivesAcma extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
+            ImportDecisionsPvActions::groupe(),
             ArchiveAcmaActions::classeur('classeurRapprochement', 'Cas à arbitrer (classeur)', 'rapprochement-', ArchiveAcmaActions::PERMISSION_CLASSEUR_RAPPROCHEMENT),
             ArchiveAcmaActions::classeur('classeurEcarts', 'Écarts 2026-2027 (classeur)', 'ecarts-2026-2027-', ArchiveAcmaActions::PERMISSION_CLASSEUR_ECARTS),
         ];
+    }
+
+    /** Aperçu de l'import d'un PV, ouvert par « Importer un PV » (lot 15e). */
+    public function confirmerImportPvAction(): Action
+    {
+        return ImportDecisionsPvActions::confirmer();
     }
 }

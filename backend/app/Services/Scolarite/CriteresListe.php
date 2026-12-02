@@ -35,6 +35,9 @@ final readonly class CriteresListe
         self::EN_RETARD => 'En retard (inscription soldée, tranche échue)',
     ];
 
+    /** Choix du champ « Niveau » (30/11/2026) : les auditeurs sans inscription pour l'année en cours. */
+    public const NON_INSCRITS = 'non_inscrits';
+
     public const PAR_SPECIALITE = 'specialite';
 
     public const PAR_NIVEAU = 'niveau';
@@ -72,7 +75,7 @@ final readonly class CriteresListe
         }
 
         $niveau = self::texte($donnees['niveau'] ?? null);
-        if ($niveau !== null && ! array_key_exists($niveau, BaremeScolarite::NIVEAUX)) {
+        if ($niveau !== null && ! array_key_exists($niveau, self::niveaux())) {
             throw new InvalidArgumentException('Choisissez un niveau de la liste.');
         }
 
@@ -107,6 +110,19 @@ final readonly class CriteresListe
         );
     }
 
+    /**
+     * Choix du champ « Niveau » : le niveau de la dernière inscription, puis les non-inscrits de l'année en cours
+     * (sans année en cours réglée, ce dernier choix n'est pas proposé).
+     *
+     * @return array<string, string>
+     */
+    public static function niveaux(): array
+    {
+        $annee = AnneeEnCours::annee();
+
+        return BaremeScolarite::NIVEAUX + ($annee === null ? [] : [self::NON_INSCRITS => 'Non inscrits en '.$annee]);
+    }
+
     /** « 14e promotion (2026-2027) » */
     public static function libellePromotion(CampagneCandidature $campagne): string
     {
@@ -122,7 +138,7 @@ final readonly class CriteresListe
     {
         return [
             'Promotion' => self::libellePromotion($this->campagne),
-            'Niveau' => $this->niveau === null ? 'tous' : BaremeScolarite::NIVEAUX[$this->niveau],
+            'Niveau' => $this->niveau === null ? 'tous' : mb_strtolower(self::niveaux()[$this->niveau] ?? $this->niveau),
             'Spécialité' => $this->specialite ?? 'toutes',
             'Situation' => self::SITUATIONS[$this->situation],
             'Statut' => implode(', ', array_map(fn (string $s): string => Auditeur::STATUTS[$s], $this->statuts)),

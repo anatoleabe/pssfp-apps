@@ -90,7 +90,7 @@ final class ArchiveAcmaActions
                 Forms\Components\Select::make('inscription')->label('Année et niveau')->required()->native(false)
                     ->options($record->inscriptions()->whereNull('retire_de_la_source_at')->where('decision', 'non_enregistree')->orderBy('annee')->get()
                         ->mapWithKeys(fn (AcmaInscription $i): array => [$i->uuid => $i->annee.' · '.$i->niveau.' ('.$i->niveau_acma.')'])->all()),
-                Forms\Components\Radio::make('decision')->label('Décision du PV')->required()->options(['admis' => 'Admis', 'non_admis' => 'Non admis']),
+                Forms\Components\Radio::make('decision')->label('Décision du PV')->required()->options(['admis' => 'Admis (AD)', 'autorise_soutenir' => 'Autorisé à soutenir (AS)', 'non_admis' => 'Non admis (AJ)']),
                 Forms\Components\Checkbox::make('sans_moyenne')->label('Le PV ne porte pas de moyenne')->live(),
                 Forms\Components\TextInput::make('moyenne')->label('Moyenne portée au PV')->numeric()->minValue(0)->maxValue(20)
                     ->required(fn (Forms\Get $get): bool => ! $get('sans_moyenne'))->hidden(fn (Forms\Get $get): bool => (bool) $get('sans_moyenne')),

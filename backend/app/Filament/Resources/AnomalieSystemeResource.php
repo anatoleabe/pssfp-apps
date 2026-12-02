@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources;
 
+use App\Filament\Concerns\BadgeMenuEnCache;
 use App\Filament\Concerns\ChecksModuleAccess;
 use App\Filament\Navigation\GroupeNavigation;
 use App\Filament\Resources\AnomalieSystemeResource\Pages;
@@ -28,6 +29,7 @@ use Illuminate\Database\Eloquent\Model;
 #[BelongsToModule('administration')]
 class AnomalieSystemeResource extends Resource
 {
+    use BadgeMenuEnCache;
     use ChecksModuleAccess;
 
     protected static ?string $model = AnomalieSysteme::class;

@@ -15,8 +15,6 @@ use App\Models\User;
 use App\Support\CandidatureObjectStorage;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use InvalidArgumentException;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
@@ -27,9 +25,9 @@ use SimpleSoftwareIO\QrCode\Facades\QrCode;
  */
 final class DocumentsOfficiels
 {
-    public const DOSSIER = 'lmd/documents';
+    public const DOSSIER = SceauDocuments::DOSSIER;
 
-    public function __construct(private readonly ResultatsAuditeur $resultats) {}
+    public function __construct(private readonly ResultatsAuditeur $resultats, private readonly SceauDocuments $sceau) {}
 
     /**
      * Document valide déjà délivré, sinon délivrance. `$auteur` null : l'auditeur lui-même.
@@ -190,24 +188,17 @@ final class DocumentsOfficiels
     {
         return DB::transaction(function () use ($type, $auditeur, $inscription, $d, $produire, $auteur): DocumentDelivre {
             $annee = (int) substr($inscription->annee_academique, 0, 4);
-            DB::select('SELECT pg_advisory_xact_lock(?)', [crc32('document_'.$type.'_'.$annee)]);
-            $prefixe = DocumentDelivre::PREFIXES[$type].'-'.$annee.'-';
-            $rang = (int) DocumentDelivre::query()->where('numero', 'like', $prefixe.'%')->count() + 1;
-            $numero = $prefixe.str_pad((string) $rang, 6, '0', STR_PAD_LEFT);
-            $code = Str::upper(Str::random(12));
+            $numero = $this->sceau->numero(DocumentDelivre::PREFIXES[$type], $annee, 'document_'.$type.'_'.$annee);
+            $code = $this->sceau->code();
             $dossier = $auditeur->candidature;
             $titulaire = trim(mb_strtoupper((string) $dossier?->nom).' '.$dossier?->prenom);
 
-            $pdf = $produire($numero, $code);
-            $chemin = self::DOSSIER.'/'.Str::ulid().'.pdf';
-            if (! Storage::disk(CandidatureObjectStorage::DISK)->put($chemin, $pdf)) {
-                throw new InvalidArgumentException('Le document n\'a pas pu être enregistré : réessayez dans quelques minutes.');
-            }
+            $fichier = $this->sceau->conserver($produire($numero, $code), 'Le document n\'a pas pu être enregistré : réessayez dans quelques minutes.');
 
             $document = DocumentDelivre::query()->create([
                 'type' => $type, 'numero' => $numero, 'code_verification' => $code, 'auditeur_id' => $auditeur->id,
                 'inscription_annuelle_id' => $inscription->id, 'deliberation_id' => $d?->id,
-                'titulaire' => $titulaire, 'chemin' => $chemin, 'sha256' => hash('sha256', $pdf), 'delivre_par' => $auteur?->id,
+                'titulaire' => $titulaire, 'chemin' => $fichier['chemin'], 'sha256' => $fichier['sha256'], 'delivre_par' => $auteur?->id,
             ]);
             activity('lmd')->causedBy($auteur)->performedOn($auditeur)->event('document_delivre')
                 ->withProperties(['type' => $type, 'numero' => $numero])->log('Document officiel délivré');
@@ -234,16 +225,13 @@ final class DocumentsOfficiels
             if ($existant !== null) {
                 return $existant;
             }
-            $code = Str::upper(Str::random(12));
-            $pdf = $produire($code, config('pssfp.candidature_app_url').'/verifier/'.$code);
-            $chemin = self::DOSSIER.'/'.Str::ulid().'.pdf';
-            if (! Storage::disk(CandidatureObjectStorage::DISK)->put($chemin, $pdf)) {
-                throw new InvalidArgumentException('Le PV n\'a pas pu être enregistré : réessayez dans quelques minutes.');
-            }
+            $code = $this->sceau->code();
+            $fichier = $this->sceau->conserver($produire($code, config('pssfp.candidature_app_url').'/verifier/'.$code),
+                'Le PV n\'a pas pu être enregistré : réessayez dans quelques minutes.');
             $document = DocumentDelivre::query()->create([
                 'type' => DocumentDelivre::PV, 'numero' => $d->numero_pv, 'code_verification' => $code, 'deliberation_id' => $d->id,
-                'titulaire' => mb_substr('Jury de délibération · '.$d->libelle(), 0, 255), 'chemin' => $chemin,
-                'sha256' => hash('sha256', $pdf), 'delivre_par' => $auteur?->id,
+                'titulaire' => mb_substr('Jury de délibération · '.$d->libelle(), 0, 255), 'chemin' => $fichier['chemin'],
+                'sha256' => $fichier['sha256'], 'delivre_par' => $auteur?->id,
             ]);
             activity('lmd')->causedBy($auteur)->performedOn($d)->event('pv_archive')
                 ->withProperties(['numero' => $d->numero_pv, 'sha256' => $document->sha256])->log('PV de délibération archivé');
