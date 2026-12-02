@@ -19,6 +19,7 @@ use App\Services\Supervision\Controles\ReqRetard;
 use App\Services\Supervision\Controles\SecComptes;
 use App\Services\Supervision\Controles\SecConnexions;
 use App\Services\Supervision\Controles\SecJournal;
+use App\Services\Supervision\Controles\SecRevue;
 use App\Services\Supervision\Controles\SecSeparation;
 use App\Services\Supervision\Controles\SysControles;
 use App\Services\Supervision\Controles\SysDestinataires;
@@ -50,7 +51,7 @@ final class Supervision
     public const CATALOGUE = [
         PaiRapprochement::class, PaieEtatsBloques::class, ReqRetard::class, ReqNonCotees::class, DemAttente::class, DebEchus::class, VerNonConfirmes::class,
         VerCorrections::class, RcptContinuite::class, NotApresArret::class, LmdSpecialite::class,
-        CptCoherence::class, SecSeparation::class, SecComptes::class, SecConnexions::class, SecJournal::class, SysDestinataires::class, VirAttente::class, SysControles::class,
+        CptCoherence::class, SecSeparation::class, SecComptes::class, SecConnexions::class, SecJournal::class, SecRevue::class, SysDestinataires::class, VirAttente::class, SysControles::class,
     ];
 
     public static function peutConsulter(?User $user): bool
