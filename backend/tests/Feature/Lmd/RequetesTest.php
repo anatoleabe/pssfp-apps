@@ -199,3 +199,14 @@ it('ouvre les requêtes à la scolarité et le jury des requêtes au chef de la 
     $this->actingAs($this->chef)->get(SeanceRequetesResource::getUrl('index'))->assertOk();
     $this->actingAs(($this->compte)('librarian'))->get(RequeteResource::getUrl('index'))->assertForbidden();
 });
+
+it('accepte une demande sans pièce et explique un refus en clair', function (): void {
+    $jeton = $this->inscription->auditeur->candidature->user->createToken('candidat', ['application:read'])->plainTextToken;
+    $corps = ['type' => 'document', 'type_document' => 'attestation_stage', 'description' => 'Pour un dossier de recrutement.'];
+
+    $this->withToken($jeton)->postJson('/v1/applications/me/requetes', [...$corps, 'description' => ''])->assertStatus(422)
+        ->assertJsonPath('errors.description.0', 'Expliquez votre requête.');
+    $this->withToken($jeton)->post('/v1/applications/me/requetes', [...$corps, 'pieces' => [UploadedFile::fake()->create('a.txt', 2, 'text/plain')]], ['Accept' => 'application/json'])
+        ->assertStatus(422)->assertJsonPath('errors', fn (array $e): bool => $e['pieces.0'] === ['Les pièces jointes sont en PDF, JPEG ou PNG.']);
+    $this->withToken($jeton)->post('/v1/applications/me/requetes', [...$corps, 'pieces' => ['']], ['Accept' => 'application/json'])->assertCreated();
+});

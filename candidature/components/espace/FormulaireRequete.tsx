@@ -3,7 +3,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import { useRouter } from '@/navigation';
-import type { MesRequetes } from '@/lib/api/client';
+import type { DocumentOfficiel, MesRequetes } from '@/lib/api/client';
 
 const CHAMP = 'mt-1 block w-full min-h-11 rounded-pssfp-button border border-[#D9D2E3] bg-white px-3 py-2 text-[#1A1A1A] focus:border-[#4A2E67] focus:outline-none focus:ring-2 focus:ring-[#4A2E67]';
 const LIBELLE = 'block text-sm font-semibold text-[#1A1A1A]';
@@ -13,25 +13,51 @@ interface Accuse {
   empreinte: string;
 }
 
+/** Valeur du choix : le type, puis la référence s'il y en a une. */
+function cleOfficiel(d: DocumentOfficiel): string {
+  return d.reference === null ? d.type : `${d.type}|${d.reference}`;
+}
+
 /** Dépôt d'une requête de note ou d'une demande de document, avec pièces (PDF, JPEG, PNG, 5 Mo). */
-export function FormulaireRequete({ options }: { options: MesRequetes }): JSX.Element {
+export function FormulaireRequete({ options, documentChoisi }: { options: MesRequetes; documentChoisi?: string }): JSX.Element {
   const t = useTranslations('espace.requetes.formulaire');
   const router = useRouter();
-  const [type, setType] = useState<'note' | 'document'>(options.cibles.length > 0 ? 'note' : 'document');
+  const officiels = useMemo(() => (options.officiels ?? []).filter((d) => d.etat === 'demandable'), [options.officiels]);
+  const preselection = officiels.some((d) => cleOfficiel(d) === documentChoisi) ? documentChoisi : undefined;
+  const [type, setType] = useState<'note' | 'document'>(options.cibles.length > 0 && !documentChoisi ? 'note' : 'document');
+  // Contrôlé, avec un choix vide : après un dépôt, aucun autre document ne reste choisi par défaut.
+  const [documentDemande, setDocumentDemande] = useState<string>(preselection ?? '');
   const [cible, setCible] = useState<string>('');
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
   const [accuse, setAccuse] = useState<Accuse | null>(null);
   const choisie = useMemo(() => options.cibles.find((c) => `${c.ecue}|${c.session}` === cible), [cible, options.cibles]);
 
+  const autres = Object.entries(options.documents).map(([cle, libelle]) => (
+    <option key={cle} value={cle} lang="fr">{libelle}</option>
+  ));
+
   async function deposer(e: FormEvent<HTMLFormElement>): Promise<void> {
     e.preventDefault();
     setErreur(null);
-    const form = new FormData(e.currentTarget);
+    const formulaire = e.currentTarget;
+    const form = new FormData(formulaire);
+    // Un champ de fichiers laissé vide envoie une pièce vide : elle serait refusée.
+    const pieces = form.getAll('pieces[]').filter((p): p is File => p instanceof File && p.size > 0);
+    form.delete('pieces[]');
+    pieces.forEach((p) => form.append('pieces[]', p));
     form.set('type', type);
     if (type === 'note' && choisie) {
       form.set('ecue', choisie.ecue);
       form.set('session', choisie.session);
+    }
+    if (type === 'document') {
+      // Un relevé porte sa référence (année ou délibération) à la suite de son type.
+      const [typeDocument = '', reference] = String(form.get('type_document') ?? '').split('|');
+      form.set('type_document', typeDocument);
+      if (reference) {
+        form.set('reference', reference);
+      }
     }
     form.delete('cible');
     setEnvoi(true);
@@ -43,8 +69,9 @@ export function FormulaireRequete({ options }: { options: MesRequetes }): JSX.El
         return;
       }
       setAccuse(payload.data);
-      e.currentTarget?.reset();
+      formulaire.reset();
       setCible('');
+      setDocumentDemande('');
       router.refresh();
     } catch {
       setErreur(t('erreur'));
@@ -111,14 +138,26 @@ export function FormulaireRequete({ options }: { options: MesRequetes }): JSX.El
           </div>
         </>
       ) : (
-        <label className={LIBELLE}>
-          {t('document')}
-          <select name="type_document" required className={CHAMP}>
-            {Object.entries(options.documents).map(([cle, libelle]) => (
-              <option key={cle} value={cle}>{libelle}</option>
-            ))}
-          </select>
-        </label>
+        <div>
+          <label className={LIBELLE}>
+            {t('document')}
+            <select name="type_document" required className={CHAMP} value={documentDemande} onChange={(e) => setDocumentDemande(e.target.value)} aria-describedby={officiels.length > 0 ? 'document-aide' : undefined}>
+              <option value="">{t('choisirDocument')}</option>
+              {officiels.length > 0 ? (
+                <>
+                  <optgroup label={t('officiels')}>
+                    {officiels.map((d) => (
+                      <option key={cleOfficiel(d)} value={cleOfficiel(d)} lang="fr">{d.libelle}</option>
+                    ))}
+                  </optgroup>
+                  <optgroup label={t('autresDocuments')}>{autres}</optgroup>
+                </>
+              ) : autres}
+            </select>
+          </label>
+          {officiels.length > 0 && <p id="document-aide" className="mt-1 text-xs text-[#5C5C5C]">{t('officielsAide')}</p>}
+          {documentChoisi && !preselection && !accuse && <p role="status" className="mt-1 text-sm text-[#3C3C3C]">{t('documentIndisponible')}</p>}
+        </div>
       )}
 
       <label className={LIBELLE}>
@@ -131,7 +170,7 @@ export function FormulaireRequete({ options }: { options: MesRequetes }): JSX.El
         <span className="mt-1 block text-xs font-normal text-[#5C5C5C]">{t('piecesAide')}</span>
       </label>
 
-      <button type="submit" disabled={envoi || (type === 'note' && !choisie)}
+      <button type="submit" disabled={envoi || (type === 'note' ? !choisie : documentDemande === '')}
         className="inline-flex min-h-11 w-fit items-center rounded-pssfp-button bg-[#4A2E67] px-6 font-semibold text-white transition-colors hover:bg-[#3A2452] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4A2E67] focus-visible:ring-offset-2 disabled:opacity-50">
         {envoi ? t('envoi') : t('deposer')}
       </button>

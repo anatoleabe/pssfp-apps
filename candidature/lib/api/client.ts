@@ -488,6 +488,8 @@ export interface ResultatPublie {
   ues: ResultatUe[];
   /** null : disponible ; sinon le motif de l'indisponibilité. */
   documents: { releve_notes: string | null; attestation_reussite: string | null };
+  /** Demande du relevé (autorisation de l'administration) ; null s'il n'est pas délivrable aujourd'hui. */
+  releve_demande?: 'demandable' | 'en_cours' | 'disponible' | null;
 }
 
 export interface MesResultats {
@@ -544,6 +546,8 @@ export interface MaRequete {
   note_retenue: number | null;
   motif_decision: string | null;
   document_disponible: boolean;
+  /** Pourquoi un document autorisé n'est plus remis (révoqué, échéance en retard) ; null sinon. */
+  document_motif?: string | null;
   etapes: RequeteEtape[];
 }
 
@@ -553,6 +557,15 @@ export interface MesRequetes {
   cibles: { ecue: string; intitule: string; session: 'normale' | 'rattrapage'; notes: ('cc' | 'assiduite' | 'examen')[] }[];
   motifs: Record<string, string>;
   documents: Record<string, string>;
+  /** Relevés et profils, délivrés sur autorisation ; `reference` désigne l'année ou la délibération. */
+  officiels?: DocumentOfficiel[];
+}
+
+export interface DocumentOfficiel {
+  type: string;
+  reference: string | null;
+  libelle: string;
+  etat: 'demandable' | 'en_cours' | 'disponible';
 }
 
 /** Requêtes de l'auditeur connecté et cibles recevables. */

@@ -14,6 +14,7 @@ use App\Models\AcmaResultatUe;
 use App\Models\Auditeur;
 use App\Models\DocumentDelivre;
 use App\Models\User;
+use App\Services\Lmd\DocumentsOfficiels;
 use App\Support\Journaux;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -167,6 +168,7 @@ final class ArchivesAcma
             ]);
             // Hors mode reprise, le déclencheur n'accepte que ce geste sur un dossier : le lien et son statut, conformes
             // à la décision qui vient d'être écrite.
+            $ancien = AcmaDossier::query()->whereKey($dossier->id)->lockForUpdate()->value('auditeur_id');
             DB::table('acma_dossiers')->where('id', $dossier->id)->update([
                 'auditeur_id' => $decision === 'lie' ? $auditeur?->id : null,
                 'statut_rapprochement' => $statut,
@@ -175,6 +177,11 @@ final class ArchivesAcma
             activity(Journaux::ARCHIVES)->causedBy($auteur)->event('rapprochement_decide')
                 ->withProperties(['dossier' => $dossier->uuid, 'decision' => $decision, 'cas' => $proposition?->cas, 'auditeur' => $decision === 'lie' ? $auditeur?->uuid : null])
                 ->log('Rapprochement d\'un dossier d\'archive ACMA arbitré');
+            // L'ancien auditeur perd ces années : ses profils en vigueur, qui les portent, sont révoqués.
+            if ($ancien !== null && $ancien !== ($decision === 'lie' ? $auditeur?->id : null)) {
+                DocumentDelivre::query()->whereIn('type', DocumentDelivre::PROFILS)->where('auditeur_id', $ancien)->whereNull('revoque_at')->get()
+                    ->each(fn (DocumentDelivre $d) => app(DocumentsOfficiels::class)->revoquer($d, 'Rapprochement d\'un dossier d\'archive corrigé.', null));
+            }
         });
     }
 

@@ -5,13 +5,18 @@ declare(strict_types=1);
 use App\Models\AcmaDossier;
 use App\Models\AcmaInscription;
 use App\Models\Auditeur;
+use App\Models\BaremeScolarite;
 use App\Models\DocumentDelivre;
+use App\Models\InscriptionAnnuelle;
+use App\Models\Requete;
 use App\Models\User;
 use App\Services\Acma\ArchivesAcma;
 use App\Services\Acma\Reprise\GelArchive;
 use App\Services\Acma\Reprise\RepriseAcma;
+use App\Services\Lmd\DemandesOfficielles;
 use App\Services\Lmd\DocumentsOfficiels;
 use App\Services\Lmd\DocumentsProfil;
+use App\Services\Lmd\Requetes;
 use App\Support\CandidatureObjectStorage;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -158,4 +163,30 @@ it('remplace le profil délivré au dossier d\'archive avant son lien, et la bas
         'type' => DocumentDelivre::PROFIL_SYNTHETIQUE, 'numero' => 'PS-DOUBLON', 'code_verification' => 'ABCDEFGHIJKM', 'titulaire' => 'X',
         'auditeur_id' => $auditeur->id, 'chemin' => 'x.pdf', 'sha256' => str_repeat('0', 64), 'empreinte_donnees' => str_repeat('a', 64), 'delivre_par' => $this->admin->id,
     ])))->toThrow(QueryException::class);
+});
+
+it('délivre sur demande le relevé d\'une année d\'archive, jamais celui d\'un autre dossier', function (): void {
+    $bareme = BaremeScolarite::factory()->create(['annee_academique' => '2026-2027', 'niveau' => 'M2']);
+    InscriptionAnnuelle::factory()->create(['auditeur_id' => $this->lie->id, 'bareme_id' => $bareme->id, 'annee_academique' => '2026-2027', 'niveau' => 'M2']);
+    $m1 = AcmaInscription::query()->where('cle_source', '90EFP001|2024-2025|FPTC4')->firstOrFail();
+    $autre = AcmaInscription::query()->whereHas('dossier', fn ($d) => $d->where('matricule', '90EFP002'))->firstOrFail();
+    $deposer = fn (string $reference): Requete => app(Requetes::class)->deposer($this->lie->refresh(), ['type' => 'document', 'type_document' => Requete::RELEVE_ARCHIVE,
+        'reference' => $reference, 'description' => 'Pour un dossier de recrutement.'], []);
+
+    expect(fn () => $deposer((string) $autre->uuid))->toThrow(InvalidArgumentException::class, 'ne peut pas être demandé');
+    $requete = $deposer((string) $m1->uuid);
+    expect($requete->objet())->toBe('Relevé de notes (années antérieures) · 2024-2025 M1')
+        ->and(fn () => app(DemandesOfficielles::class)->autoriser($requete, $this->admin))->toThrow(InvalidArgumentException::class, 'pas encore gelée');
+
+    ($this->geler)();
+    $document = app(DemandesOfficielles::class)->autoriser($requete, $this->admin);
+    expect($document->type)->toBe(DocumentDelivre::RELEVE_HISTORIQUE)->and($document->acma_inscription_id)->toBe($m1->id);
+
+    // Le rapprochement est corrigé : l'auditeur ne télécharge plus l'année d'un autre, et son profil est révoqué.
+    app(ArchivesAcma::class)->transcrireDecision(($this->m2)(), 'autorise_soutenir', '12,40', false, 'PV n° 4/2026', 'PV de délibération signé du M2', $this->responsable);
+    $profil = $this->service->obtenir(DocumentDelivre::PROFIL_SYNTHETIQUE, $this->lie, $this->admin);
+    expect(app(DemandesOfficielles::class)->document($requete->refresh())->id)->toBe($document->id);
+    app(ArchivesAcma::class)->arbitrer($m1->dossier, 'non_lie', null, 'Personne différente, homonyme', $this->admin);
+    expect(fn () => app(DemandesOfficielles::class)->document($requete->fresh()))->toThrow(InvalidArgumentException::class, 'plus disponible')
+        ->and($profil->refresh()->estRevoque())->toBeTrue();
 });

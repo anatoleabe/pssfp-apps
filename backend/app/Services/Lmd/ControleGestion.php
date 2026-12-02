@@ -216,7 +216,7 @@ final class ControleGestion
      * Dossiers en retard (v_dossiers_en_retard) : requêtes ouvertes au-delà du délai, états de paie non payés
      * 30 jours après leur période. Les plus en retard d'abord.
      *
-     * @return list<array{dossier: string, numero: string, statut: string, ouvert_le: string, echeance: string, jours: int, responsable: ?string, etat_uuid: ?string}>
+     * @return list<array{dossier: string, numero: string, statut: string, ouvert_le: string, echeance: string, jours: int, responsable: ?string, etat_uuid: ?string, officielle: bool}>
      */
     public function dossiersEnRetard(): array
     {
@@ -229,13 +229,13 @@ final class ControleGestion
             $echeance = $ouverte->addDays($delai);
             $dossiers[] = ['dossier' => 'Requête', 'numero' => (string) $r->numero, 'statut' => Requete::STATUTS[$r->statut] ?? (string) $r->statut,
                 'ouvert_le' => $ouverte->toDateString(), 'echeance' => $echeance->toDateString(), 'jours' => (int) $echeance->diffInDays($aujourdhui),
-                'responsable' => $r->agent?->name, 'etat_uuid' => null];
+                'responsable' => $r->estOfficielle() ? 'Administration (autorisation)' : $r->agent?->name, 'etat_uuid' => null, 'officielle' => $r->estOfficielle()];
         }
         foreach ($this->etatsEnRetard($aujourdhui)->get() as $e) {
             $echeance = CarbonImmutable::parse($e->periode_au)->addDays(self::DELAI_PAIE_JOURS);
             $dossiers[] = ['dossier' => 'État de paie', 'numero' => (string) $e->numero, 'statut' => EtatPaie::STATUTS[$e->statut] ?? (string) $e->statut,
                 'ouvert_le' => CarbonImmutable::parse($e->created_at)->setTimezone(self::FUSEAU)->toDateString(), 'echeance' => $echeance->toDateString(),
-                'jours' => (int) $echeance->diffInDays($aujourdhui), 'responsable' => null, 'etat_uuid' => (string) $e->uuid];
+                'jours' => (int) $echeance->diffInDays($aujourdhui), 'responsable' => null, 'etat_uuid' => (string) $e->uuid, 'officielle' => false];
         }
 
         usort($dossiers, fn (array $a, array $b): int => $b['jours'] <=> $a['jours']);

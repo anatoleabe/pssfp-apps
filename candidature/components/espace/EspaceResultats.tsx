@@ -1,5 +1,6 @@
 import { useTranslations } from 'next-intl';
-import { Download } from 'lucide-react';
+import { Download, FileText } from 'lucide-react';
+import { Link } from '@/navigation';
 import type { MesResultats, ResultatPublie } from '@/lib/api/client';
 
 const CARTE = 'min-w-0 rounded-pssfp-card border border-[#F4EFFA] bg-white p-6 shadow-pssfp-soft md:p-7';
@@ -48,7 +49,7 @@ function Resultat({ r }: { r: ResultatPublie }): JSX.Element {
 
   return (
     <section aria-labelledby={id} className={CARTE} data-testid="resultat">
-      <p className="pssfp-eyebrow">
+      <p id={`${id}-periode`} className="pssfp-eyebrow">
         {semestre === null
           ? t('annee', { annee: r.annee_academique, session: t(`session.${r.session}`) })
           : t('semestre', { annee: r.annee_academique, semestre, session: t(`session.${r.session}`) })}
@@ -96,15 +97,29 @@ function Resultat({ r }: { r: ResultatPublie }): JSX.Element {
 
       <div className="mt-5 flex flex-wrap gap-3">
         {r.documents.releve_notes === null ? (
-          <a href={`/dossier/documents-officiels/releve_notes?deliberation=${r.deliberation}`} className={LIEN} data-testid="doc-releve">
+          <a href={`/dossier/documents-officiels/releve_notes?deliberation=${r.deliberation}`} aria-describedby={`${id}-periode`} className={LIEN} data-testid="doc-releve">
             <Download size={16} aria-hidden="true" />
             {semestre === null ? t('releve') : t('releveSemestre')}
           </a>
         ) : (
-          <p className="text-sm text-[#3C3C3C]" data-testid="doc-releve-indisponible">{r.documents.releve_notes}</p>
+          <div className="grid gap-2">
+            {r.releve_demande === 'en_cours' ? (
+              <p className="text-sm text-[#3C3C3C]" data-testid="doc-releve-en-cours">{t('releveEnCours')}</p>
+            ) : r.releve_demande === 'demandable' ? (
+              <p className="text-sm text-[#3C3C3C]" data-testid="doc-releve-sur-demande">{t('releveSurDemande')}</p>
+            ) : (
+              <p lang="fr" className="text-sm text-[#3C3C3C]" data-testid="doc-releve-indisponible">{r.documents.releve_notes}</p>
+            )}
+            {r.releve_demande === 'demandable' && (
+              <Link href={`/dossier/requetes?releve=${r.deliberation}`} aria-describedby={`${id}-periode`} className={`${LIEN} w-fit`} data-testid="doc-releve-demander">
+                <FileText size={16} aria-hidden="true" />
+                {t('demanderReleve')}
+              </Link>
+            )}
+          </div>
         )}
         {semestre !== null ? null : r.documents.attestation_reussite === null ? (
-          <a href={`/dossier/documents-officiels/attestation_reussite?deliberation=${r.deliberation}`} className={LIEN} data-testid="doc-attestation">
+          <a href={`/dossier/documents-officiels/attestation_reussite?deliberation=${r.deliberation}`} aria-describedby={`${id}-periode`} className={LIEN} data-testid="doc-attestation">
             <Download size={16} aria-hidden="true" />
             {t('attestation')}
           </a>

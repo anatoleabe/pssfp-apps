@@ -46,7 +46,8 @@ final class ReqRetard implements Controle
     {
         $cas = [];
         foreach ($this->gestion->dossiersEnRetard() as $d) {
-            if ($d['dossier'] === 'Requête') {
+            // Une demande de relevé ou de profil attend l'administrateur, pas un agent.
+            if ($d['dossier'] === 'Requête' && ! $d['officielle']) {
                 $cas[$d['numero']] = ['resume' => $d['numero'].' : « '.$d['statut'].' », '.$d['jours'].' jour(s) de retard', 'statut' => $d['statut']];
             }
         }

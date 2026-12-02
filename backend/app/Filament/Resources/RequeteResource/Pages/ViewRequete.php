@@ -10,6 +10,7 @@ use App\Models\Requete;
 use App\Models\RequetePiece;
 use App\Models\SeanceRequetes;
 use App\Models\User;
+use App\Services\Lmd\DemandesOfficielles;
 use App\Services\Lmd\PermissionsLmd;
 use App\Services\Lmd\Requetes;
 use App\Support\CandidatureObjectStorage;
@@ -40,13 +41,22 @@ class ViewRequete extends ViewRecord
         $u = fn (): User => auth()->user();
         $etape = fn (string ...$statuts): bool => in_array($r()->statut, $statuts, true);
         $moi = fn (): bool => $r()->agent_id === auth()->id() && $u()->can(PermissionsLmd::REQUETES_TRAITER);
+        $aAutoriser = fn (): bool => $r()->estOfficielle() && $etape('en_traitement') && $u()->can(PermissionsLmd::RELEVES_PROFILS);
         $fichier = fn (string $nom = 'fichier', bool $requis = false): Forms\Components\FileUpload => Forms\Components\FileUpload::make($nom)
             ->label('Pièce (PDF, JPG ou PNG, 5 Mo)')->required($requis)->storeFiles(false)->maxSize(5120)
             ->acceptedFileTypes(['application/pdf', 'image/jpeg', 'image/png']);
 
         return [
+            Action::make('autoriser')->label('Autoriser et délivrer')->icon('heroicon-o-check-badge')->color('success')
+                ->visible(fn (): bool => $aAutoriser())->requiresConfirmation()
+                ->modalDescription('Le document est délivré, scellé, puis mis à disposition de l\'auditeur dans son espace.')
+                ->action(fn () => $this->executer(fn () => app(DemandesOfficielles::class)->autoriser($r(), $u()), 'Document délivré')),
+            Action::make('refuser')->label('Refuser')->icon('heroicon-o-x-circle')->color('danger')
+                ->visible(fn (): bool => $aAutoriser())
+                ->form(MessagesValidation::appliquer([Forms\Components\Textarea::make('motif')->label('Motif du refus (lu par l\'auditeur)')->required()->minLength(10)->maxLength(1000)]))
+                ->action(fn (array $data) => $this->executer(fn () => app(DemandesOfficielles::class)->refuser($r(), (string) $data['motif'], $u()), 'Demande refusée')),
             Action::make('coter')->label('Coter')->icon('heroicon-o-user-plus')
-                ->visible(fn (): bool => $etape('deposee', 'cotee', 'en_instruction', 'en_traitement') && $u()->can(PermissionsLmd::REQUETES_COTER))
+                ->visible(fn (): bool => ! $r()->estOfficielle() && $etape('deposee', 'cotee', 'en_instruction', 'en_traitement') && $u()->can(PermissionsLmd::REQUETES_COTER))
                 ->form([Forms\Components\Select::make('agent')->label('Agent')->required()->native(false)
                     ->options(fn (): array => User::permission(PermissionsLmd::REQUETES_TRAITER)->orderBy('name')->pluck('name', 'id')->all())])
                 ->action(fn (array $data) => $this->executer(fn () => app(Requetes::class)->coter($r(), User::query()->findOrFail((int) $data['agent']), $u()), 'Requête cotée')),

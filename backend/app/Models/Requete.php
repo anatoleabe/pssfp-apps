@@ -37,6 +37,18 @@ class Requete extends Model
         'autre' => 'Autre document',
     ];
 
+    public const RELEVE = 'releve_notes';
+
+    public const RELEVE_ARCHIVE = 'releve_archive';
+
+    /** Relevés et profils : délivrés sur autorisation, jamais cotés (spec du profil académique, étape 5). */
+    public const OFFICIELS = [
+        self::RELEVE => 'Relevé de notes',
+        self::RELEVE_ARCHIVE => 'Relevé de notes (années antérieures)',
+        DocumentDelivre::PROFIL_SYNTHETIQUE => 'Profil académique (synthèse)',
+        DocumentDelivre::PROFIL_DETAILLE => 'Profil académique (détaillé)',
+    ];
+
     public const MENTIONS = ['fondee' => 'Fondée', 'partiellement_fondee' => 'Partiellement fondée', 'non_fondee' => 'Non fondée'];
 
     /** Libellés publics des étapes, tels que l'auditeur les voit (D27). */
@@ -95,6 +107,21 @@ class Requete extends Model
         return $this->belongsTo(User::class, 'agent_id');
     }
 
+    public function deliberation(): BelongsTo
+    {
+        return $this->belongsTo(Deliberation::class);
+    }
+
+    public function acmaInscription(): BelongsTo
+    {
+        return $this->belongsTo(AcmaInscription::class);
+    }
+
+    public function documentDelivre(): BelongsTo
+    {
+        return $this->belongsTo(DocumentDelivre::class);
+    }
+
     public function seance(): BelongsTo
     {
         return $this->belongsTo(SeanceRequetes::class, 'seance_requetes_id');
@@ -115,10 +142,33 @@ class Requete extends Model
         return in_array($this->statut, self::OUVERTS, true);
     }
 
+    /** Demande de relevé ou de profil : elle attend une autorisation, pas un agent. */
+    public function estOfficielle(): bool
+    {
+        return $this->type === self::DOCUMENT && array_key_exists((string) $this->type_document, self::OFFICIELS);
+    }
+
+    /** Tant que personne ne l'a prise en charge ; une demande officielle, tant qu'elle n'est ni autorisée ni refusée. */
+    public function estAnnulable(): bool
+    {
+        return in_array($this->statut, ['deposee', 'cotee'], true) || ($this->estOfficielle() && $this->statut === 'en_traitement');
+    }
+
     public function objet(): string
     {
         return $this->type === self::NOTE
             ? sprintf('%s — %s (%s)', $this->ecue?->code, self::NOTES_VISEES[$this->note_visee] ?? $this->note_visee, $this->session === 'rattrapage' ? 'rattrapage' : 'session normale')
-            : (self::DOCUMENTS[$this->type_document] ?? 'Document');
+            : ($this->estOfficielle() ? $this->objetOfficiel() : (self::DOCUMENTS[$this->type_document] ?? 'Document'));
+    }
+
+    private function objetOfficiel(): string
+    {
+        $precision = match ($this->type_document) {
+            self::RELEVE => $this->deliberation?->libelle(),
+            self::RELEVE_ARCHIVE => trim($this->acmaInscription?->annee.' '.$this->acmaInscription?->niveau.' '.($this->acmaInscription?->niveau === 'M2' ? $this->acmaInscription->parcours : '')),
+            default => null,
+        };
+
+        return self::OFFICIELS[$this->type_document].(blank($precision) ? '' : ' · '.$precision);
     }
 }
