@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources;
 
+use App\Filament\Concerns\BadgeMenuEnCache;
 use App\Filament\Concerns\RestrictedToModule;
 use App\Filament\Navigation\GroupeNavigation;
 use App\Filament\Resources\EtatPaieResource\Pages;
@@ -23,6 +24,7 @@ use Filament\Tables\Table;
 #[BelongsToModule('lmd')]
 class EtatPaieResource extends Resource
 {
+    use BadgeMenuEnCache;
     use RestrictedToModule;
 
     protected static ?string $model = EtatPaie::class;

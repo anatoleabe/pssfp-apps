@@ -2,6 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Models\DeblocageAcces;
+use App\Services\Scolarite\AvisRecus;
+use App\Services\Scolarite\LiensLettreAcces;
+use App\Services\Scolarite\NotificationAcces;
+use App\Services\Scolarite\RelancesConfirmations;
+use App\Services\Scolarite\RelancesDeblocages;
+
 uses()->group('sms');
 
 /**
@@ -34,6 +41,30 @@ function gabaritsSms(): array
         );
     }
 
+    // Modèles proposés au bouton « Notifier les candidats sélectionnés ».
+    foreach ((array) config('notification_candidats.modeles') as $cle => $modele) {
+        $gabarits["notification {$cle}"] = strtr((string) $modele['corps'], [
+            '{numero_dossier}' => $numero,
+            '{url}' => $url,
+            '{date_cloture}' => '30/09/2026',
+        ]);
+    }
+
+    // Accès FOAD : lien vers la lettre d'accès, ou à défaut l'espace.
+    $gabarits['acces lien lettre'] = LiensLettreAcces::texteSms('https://'.$url.'/l/Ab3dE5fG7hJ9kLmN');
+    $gabarits['acces espace'] = NotificationAcces::texte();
+
+    // Relances des accès anticipés échus (Scolarité, lot A1), une par cas.
+    foreach (DeblocageAcces::TYPES as $type => $libelle) {
+        $gabarits["relance acces anticipe {$type}"] = RelancesDeblocages::texteSms($type);
+    }
+
+    // Avis d'émission d'un reçu de versement (spec lot 4 §5) : montant réaliste le plus long.
+    $gabarits['avis recu'] = AvisRecus::texteSms('RCPT-2026-000012', 1500000);
+
+    // Relance d'un versement non confirmé par la scolarité (15/11/2026).
+    $gabarits['relance confirmation'] = RelancesConfirmations::TEXTE_SMS;
+
     return $gabarits;
 }
 
@@ -58,6 +89,27 @@ it('garde chaque gabarit SMS sous la limite d\'un segment', function (): void {
     }
 
     expect($trop_longs)->toBe([]);
+});
+
+it('reprend mot pour mot les relances des accès anticipés de la spec, une par cas', function (): void {
+    expect(RelancesDeblocages::texteSms(DeblocageAcces::VIREMENT_ANNONCE))->toBe('PSSFP : votre virement des droits d\'inscription n\'est pas encore arrive. Merci de regulariser ou de contacter la scolarite.')
+        ->and(RelancesDeblocages::texteSms(DeblocageAcces::MORATOIRE))->toBe('PSSFP : le delai accorde pour vos droits d\'inscription est depasse. Merci de regulariser aupres de la scolarite.')
+        ->and(RelancesDeblocages::texteSms(DeblocageAcces::PRISE_EN_CHARGE))->toBe('PSSFP : le reglement de vos droits par votre employeur n\'est pas encore arrive. Merci de le relancer ou de contacter la scolarite.')
+        ->and(array_keys(RelancesDeblocages::TEXTES_SMS))->toEqualCanonicalizing(array_keys(DeblocageAcces::TYPES));
+});
+
+it('ne colle aucune ponctuation à l\'adresse du portail', function (): void {
+    // « apply.pssfp.org. » en fin de phrase : des applications SMS gardent le
+    // point dans le lien, et le téléphone ouvre une origine que Next.js refuse
+    // pour la connexion (500 constatées en production le 13/11/2026).
+    $colles = [];
+    foreach (gabaritsSms() as $nom => $texte) {
+        if (preg_match('/apply\.pssfp\.org(\/\S*)?[.,;:!?)](\s|$)/', $texte) === 1) {
+            $colles[] = $nom.' → '.$texte;
+        }
+    }
+
+    expect($colles)->toBe([]);
 });
 
 it('n\'affiche plus de numéro de téléphone dans les messages aux candidats', function (): void {

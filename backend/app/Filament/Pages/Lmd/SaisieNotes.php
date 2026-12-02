@@ -7,14 +7,15 @@ namespace App\Filament\Pages\Lmd;
 use App\Filament\Concerns\ChecksModuleAccess;
 use App\Filament\Navigation\GroupeNavigation;
 use App\Filament\Resources\AuditeurResource\MessagesValidation;
-use App\Models\AttributionEcue;
 use App\Models\EtapeSaisie;
 use App\Models\Maquette;
 use App\Models\MaquetteEcue;
 use App\Models\NoteEcue;
 use App\Models\User;
 use App\Services\Lmd\Assiduite;
+use App\Services\Lmd\ImportRefuse;
 use App\Services\Lmd\NotesExcel;
+use App\Services\Lmd\PerimetreCours;
 use App\Services\Lmd\PermissionsLmd;
 use App\Services\Lmd\SaisieNotes as ServiceSaisie;
 use App\Support\BelongsToModule;
@@ -65,7 +66,8 @@ class SaisieNotes extends Page implements HasForms
         $user = auth()->user();
 
         return static::moduleAllows() && $user !== null
-            && ($user->can(PermissionsLmd::NOTES_SAISIR) || $user->can(PermissionsLmd::NOTES_VERROUILLER) || $user->can(PermissionsLmd::NOTES_ENSEIGNANT));
+            && ($user->can(PermissionsLmd::NOTES_SAISIR) || $user->can(PermissionsLmd::NOTES_VERROUILLER)
+                || $user->can(PermissionsLmd::NOTES_ENSEIGNANT) || $user->can(PermissionsLmd::POINT_FOCAL));
     }
 
     public function mount(): void
@@ -108,6 +110,10 @@ class SaisieNotes extends Page implements HasForms
         $session = (string) ($this->filtres['session'] ?? '');
         $etape = (string) ($this->filtres['etape'] ?? '');
         if ($ecue === null || ! in_array($etape, EtapeSaisie::etapesDe($session), true)) {
+            return null;
+        }
+        // Enseignant ou point focal : ni examen ni rattrapage, même en forçant le filtre (les listes ne suffisent pas).
+        if ($this->enseignantSeul() && ($etape === EtapeSaisie::EXAMEN || $session !== EtapeSaisie::NORMALE)) {
             return null;
         }
 
@@ -201,7 +207,7 @@ class SaisieNotes extends Page implements HasForms
                 ->action(fn (array $data) => $this->executer(fn (EtapeSaisie $e) => app(ServiceSaisie::class)->rouvrir($e, $this->utilisateur(), (string) $data['motif']), 'Étape rouverte')),
             Action::make('reporterAssiduite')->label('Reporter l\'assiduité calculée')->icon('heroicon-o-calendar-days')->color('gray')
                 ->visible(fn (): bool => $statut() === EtapeSaisie::OUVERTE && $this->etapeCourante()?->etape === EtapeSaisie::ASSIDUITE
-                    && $this->utilisateur()->can(PermissionsLmd::ASSIDUITE))
+                    && ($this->utilisateur()->can(PermissionsLmd::ASSIDUITE) || $this->utilisateur()->can(PermissionsLmd::POINT_FOCAL)))
                 ->requiresConfirmation()
                 ->modalDescription('La note d\'assiduité de chaque auditeur est calculée sur les séances tenues de l\'ECUE (D12) et écrite ici, avec historique.')
                 ->action(function (): void {
@@ -226,29 +232,48 @@ class SaisieNotes extends Page implements HasForms
                 }),
             Action::make('importer')->label('Importer')->icon('heroicon-o-arrow-up-tray')->color('gray')
                 ->visible(fn (): bool => $statut() === EtapeSaisie::OUVERTE)
-                ->modalDescription('Déposez le modèle rempli. Rien n\'est enregistré si une ligne est invalide.')
+                ->modalDescription('Déposez le modèle rempli. L\'essai à blanc rend un rapport ligne à ligne (note actuelle, note du fichier, résultat) sans rien enregistrer. À l\'import, rien n\'est enregistré si une ligne est invalide.')
                 ->form(MessagesValidation::appliquer([
                     Forms\Components\FileUpload::make('fichier')->label('Modèle rempli (.xlsx)')->required()->storeFiles(false)
                         ->acceptedFileTypes(['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])->maxSize(2048),
                     Forms\Components\Toggle::make('simulation')->label('Contrôler seulement, sans enregistrer')->default(true),
                 ], ['mimetypes' => 'Format accepté : le modèle Excel (.xlsx).']))
-                ->action(function (array $data): void {
+                ->action(function (array $data): ?StreamedResponse {
                     $etape = $this->etapeCourante();
                     if ($etape === null) {
-                        return;
+                        return null;
                     }
                     $fichier = $data['fichier'];
                     $chemin = is_object($fichier) && method_exists($fichier, 'getRealPath') ? (string) $fichier->getRealPath() : '';
                     try {
-                        $n = app(NotesExcel::class)->importer($etape, $chemin, $this->utilisateur(), ! (bool) $data['simulation']);
+                        if ((bool) $data['simulation']) {
+                            // Essai à blanc : le sort de chaque ligne, erreurs comprises, dans un rapport téléchargé.
+                            $essai = app(NotesExcel::class)->essai($etape, $chemin, $this->utilisateur());
+                            $erreurs = $essai['comptes'][ServiceSaisie::ERREUR];
+                            Notification::make()->title($erreurs > 0 ? 'Essai à blanc : fichier à corriger' : 'Essai à blanc : fichier valide')
+                                ->body(NotesExcel::resume($essai['comptes']).' Rien n\'a été enregistré ; le rapport ligne à ligne se télécharge.')
+                                ->status($erreurs > 0 ? 'danger' : 'success')->persistent($erreurs > 0)->send();
+                            $rapportEssai = app(NotesExcel::class)->rapportEssai($etape, $essai);
+
+                            return response()->streamDownload(fn () => print ($rapportEssai),
+                                sprintf('essai-import-%s-%s-%s.xlsx', mb_strtolower($etape->ecue->code), $etape->session, $etape->etape));
+                        }
+                        $n = app(NotesExcel::class)->importer($etape, $chemin, $this->utilisateur(), true);
+                    } catch (ImportRefuse $e) {
+                        Notification::make()->danger()->title('Import refusé')->body($e->getMessage().' Le rapport complet se télécharge.')->persistent()->send();
+                        $rapport = app(NotesExcel::class)->rapport($etape, $e->lignes);
+
+                        return response()->streamDownload(fn () => print ($rapport),
+                            sprintf('rapport-import-%s-%s-%s.xlsx', mb_strtolower($etape->ecue->code), $etape->session, $etape->etape));
                     } catch (InvalidArgumentException $e) {
                         Notification::make()->danger()->title('Import refusé')->body($e->getMessage())->persistent()->send();
 
-                        return;
+                        return null;
                     }
-                    Notification::make()->success()
-                        ->title($data['simulation'] ? "Fichier valide : {$n} note(s) à enregistrer" : "{$n} note(s) importée(s)")->send();
+                    Notification::make()->success()->title("{$n} note(s) importée(s)")->send();
                     $this->charger();
+
+                    return null;
                 }),
         ];
     }
@@ -290,7 +315,7 @@ class SaisieNotes extends Page implements HasForms
     {
         $query = Maquette::query()->validees()->with('parcours')->orderByDesc('annee_academique');
         if ($this->enseignantSeul()) {
-            $query->whereHas('ues.ecues.attributions', fn ($q) => $q->where('user_id', $this->utilisateur()->id));
+            $query->whereHas('ues.ecues', fn ($q) => $q->whereIn($q->qualifyColumn('id'), PerimetreCours::ecues($this->utilisateur())->select('id')));
         }
 
         return $query->get()->mapWithKeys(fn (Maquette $m): array => [$m->id => $m->libelle()])->all();
@@ -305,7 +330,7 @@ class SaisieNotes extends Page implements HasForms
         $query = MaquetteEcue::query()->whereHas('maquetteUe', fn ($q) => $q->where('maquette_id', $maquetteId))
             ->with('maquetteUe')->orderBy('code');
         if ($this->enseignantSeul()) {
-            $query->whereIn('id', AttributionEcue::query()->where('user_id', $this->utilisateur()->id)->select('maquette_ecue_id'));
+            $query->whereIn('id', PerimetreCours::ecues($this->utilisateur())->select('id'));
         }
 
         return $query->get()->mapWithKeys(fn (MaquetteEcue $e): array => [$e->id => $e->libelle()])->all();

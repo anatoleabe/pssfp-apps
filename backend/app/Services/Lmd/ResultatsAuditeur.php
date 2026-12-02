@@ -34,7 +34,8 @@ final class ResultatsAuditeur
             ->whereHas('deliberation', fn ($q) => $q->where('statut', Deliberation::ARRETEE)->whereNotNull('publiee_at'))
             ->with(['deliberation.parcours', 'inscriptionAnnuelle.parcours'])
             ->get()
-            ->sortBy(fn (ResultatAnnuel $r): string => $r->deliberation->annee_academique.($r->deliberation->session === 'rattrapage' ? '2' : '1'))
+            // Par année, puis l'année entière après ses semestres, puis le rattrapage après la session normale.
+            ->sortBy(fn (ResultatAnnuel $r): string => $r->deliberation->annee_academique.($r->deliberation->semestre ?? 9).($r->deliberation->session === 'rattrapage' ? '2' : '1'))
             ->reverse()
             ->values();
     }
@@ -46,9 +47,10 @@ final class ResultatsAuditeur
     }
 
     /**
-     * UE du résultat : code, intitulé, semestre, crédits, partie, note, grade, mode d'acquisition.
+     * UE du résultat : code, intitulé, semestre (enregistré, et à afficher selon la promotion),
+     * crédits, partie, note, grade, mode d'acquisition.
      *
-     * @return list<array{code: string, intitule: string, semestre: int, credits: int, partie: string, note: ?float, grade: ?string, mode: string, annee_acquisition: ?string}>
+     * @return list<array{code: string, intitule: string, semestre: int, semestre_affiche: int, credits: int, partie: string, note: ?float, grade: ?string, mode: string, annee_acquisition: ?string}>
      */
     public function ues(ResultatAnnuel $resultat): array
     {
@@ -60,15 +62,18 @@ final class ResultatsAuditeur
         }
         $auditeurId = $resultat->inscriptionAnnuelle->auditeur_id;
         $acquis = AcquisUe::query()->where('auditeur_id', $auditeurId)->get()->keyBy('unite_enseignement_id');
+        $promotion = NumerotationSemestres::promotionDeAuditeur($resultat->inscriptionAnnuelle->auditeur);
 
         return ResultatScenarioUe::query()->where('scenario_id', $scenario->id)->where('inscription_annuelle_id', $resultat->inscription_annuelle_id)
             ->with('maquetteUe.ue')->get()
             ->sortBy(fn (ResultatScenarioUe $l): array => [$l->maquetteUe->semestre, $l->maquetteUe->ordre])
-            ->map(function (ResultatScenarioUe $l) use ($regle, $acquis): array {
+            ->map(function (ResultatScenarioUe $l) use ($regle, $acquis, $promotion): array {
                 $note = $l->note_jury === null ? null : (float) $l->note_jury;
                 $mode = match (true) {
                     $l->capitalisee => self::CAPITALISEE,
                     $l->acquise && $l->mesure_id !== null => self::JURY,
+                    // Acquise par mesure du jury à une délibération antérieure de l'année (lot 17a).
+                    $l->acquise && $acquis->get($l->maquetteUe->unite_enseignement_id)?->origine === 'deliberation' => self::JURY,
                     $l->acquise => self::ACQUISE,
                     default => self::NON_ACQUISE,
                 };
@@ -77,6 +82,7 @@ final class ResultatsAuditeur
                     'code' => (string) $l->maquetteUe->ue?->code,
                     'intitule' => (string) $l->maquetteUe->ue?->intitule,
                     'semestre' => $l->maquetteUe->semestre,
+                    'semestre_affiche' => NumerotationSemestres::numero($l->maquetteUe->semestre, $promotion),
                     'credits' => $l->credits,
                     'partie' => $l->partie,
                     'note' => $note,

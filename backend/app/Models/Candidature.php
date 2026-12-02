@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Services\Scolarite\LiensLettreAcces;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -144,6 +145,17 @@ class Candidature extends Model
         'ecampus_synchronise_at' => 'datetime',
     ];
 
+    protected static function booted(): void
+    {
+        // Lien de la lettre d'accès parti vers l'ancien numéro (erreur de saisie,
+        // numéro recyclé) : il ne doit pas rester ouvert après la correction.
+        static::updated(function (Candidature $c): void {
+            if ($c->wasChanged('phone_e164')) {
+                LiensLettreAcces::revoquer($c->id);
+            }
+        });
+    }
+
     /** Le `id` reste BIGSERIAL ; HasUuids génère uniquement le champ `uuid`. */
     public function uniqueIds(): array
     {
@@ -188,13 +200,14 @@ class Candidature extends Model
     }
 
     /**
-     * Messages rédigés depuis l'admin et effectivement partis vers ce candidat.
-     * Les relances automatiques (texte figé en configuration) en sont exclues.
+     * Messages rédigés depuis l'admin, et relances d'un accès anticipé échu,
+     * effectivement partis vers ce candidat. Les relances des brouillons de
+     * candidature (texte figé en configuration) en sont exclues.
      */
     public function messagesRecus(): HasMany
     {
         return $this->hasMany(CandidatureRelance::class)
-            ->where('cause', CandidatureRelance::CAUSE_MANUELLE)
+            ->whereIn('cause', CandidatureRelance::CAUSES_AFFICHEES)
             ->where('statut', CandidatureRelance::STATUT_ENVOYE)
             ->whereNotNull('message')
             ->orderByDesc('sent_at')
@@ -211,6 +224,34 @@ class Candidature extends Model
     public function ajoutePar(): BelongsTo
     {
         return $this->belongsTo(User::class, 'ajoute_par');
+    }
+
+    /**
+     * Un récépissé se fabrique pour un dossier soumis en ligne, ou pour un
+     * retenu ajouté depuis l'admin : ce dernier garde `submitted_at` nul
+     * exprès (hors dépôts et hors PV) mais a droit à son récépissé.
+     */
+    public function peutAvoirRecepisse(): bool
+    {
+        // Un ancien réinscrit depuis l'archive ACMA n'a pas candidaté : pas de récépissé (spec de la réinscription, §9).
+        return ($this->submitted_at !== null || $this->ajoute_par !== null) && ! $this->estReinscritAcma();
+    }
+
+    /** Trace de la réinscription depuis l'archive ACMA, si ce dossier en vient (ou y a pris son matricule, 15m). */
+    public function reinscriptionAcma(): HasOne
+    {
+        return $this->hasOne(ReinscriptionAcma::class);
+    }
+
+    /** Dossier créé par la réinscription d'un ancien depuis l'archive (mode `creation`), pas par une candidature. */
+    public function estReinscritAcma(): bool
+    {
+        // Un réinscrit naît toujours hors portail (ajouté par un agent, jamais soumis) : sans requête pour les autres.
+        if (! $this->exists || $this->submitted_at !== null || $this->ajoute_par === null) {
+            return false;
+        }
+
+        return $this->reinscriptionAcma?->mode === ReinscriptionAcma::CREATION;
     }
 
     /** Fiche d'auditeur, créée à l'attribution du matricule (ADR-0010). */

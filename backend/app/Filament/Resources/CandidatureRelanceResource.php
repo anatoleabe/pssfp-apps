@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources;
 
+use App\Filament\Concerns\BadgeMenuEnCache;
 use App\Filament\Concerns\RestrictedToModule;
 use App\Filament\Navigation\GroupeNavigation;
 use App\Filament\Resources\CandidatureRelanceResource\Pages;
@@ -41,6 +42,7 @@ use Illuminate\Database\Eloquent\Builder;
 #[BelongsToModule('admissions')]
 class CandidatureRelanceResource extends Resource
 {
+    use BadgeMenuEnCache;
     use RestrictedToModule;
 
     protected static ?string $model = CandidatureRelance::class;
@@ -356,6 +358,10 @@ class CandidatureRelanceResource extends Resource
     {
         $libelles = [
             CandidatureRelance::CAUSE_MANUELLE => 'Notification manuelle',
+            CandidatureRelance::CAUSE_DEBLOCAGE => 'Relance — accès anticipé échu',
+            CandidatureRelance::CAUSE_RECU => 'Avis — reçu de versement émis',
+            CandidatureRelance::CAUSE_CONFIRMATION => 'Relance — versement à confirmer',
+            CandidatureRelance::CAUSE_CORRECTION => 'Avis — correction d\'un versement',
             'ready' => 'Relance — dossier complet non soumis',
             'photo_only' => 'Relance — photo manquante',
         ];
@@ -383,6 +389,10 @@ class CandidatureRelanceResource extends Resource
     {
         return match ($cause) {
             CandidatureRelance::CAUSE_MANUELLE => 'Manuelle',
+            CandidatureRelance::CAUSE_DEBLOCAGE => 'Accès anticipé échu',
+            CandidatureRelance::CAUSE_RECU => 'Reçu émis',
+            CandidatureRelance::CAUSE_CONFIRMATION => 'Versement à confirmer',
+            CandidatureRelance::CAUSE_CORRECTION => 'Correction d\'un versement',
             'ready' => 'Dossier complet',
             'photo_only' => 'Photo manquante',
             default => $cause,

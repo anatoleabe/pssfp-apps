@@ -8,10 +8,10 @@ use App\Models\CampagneCandidature;
 use App\Models\Candidature;
 use App\Models\User;
 use App\Services\ExportsRetenus\AttributionMatricules;
-use App\Services\ExportsRetenus\ExportsRetenus;
 use App\Services\ExportsRetenus\IdentifiantsMoodle;
 use App\Services\Scolarite\AccesEcampus;
 use App\Services\Scolarite\NotificationAcces;
+use App\Services\Scolarite\PromotionAccueil;
 use App\Support\TexteImprimable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -219,7 +219,12 @@ final class ComptesEcampus
             }
 
             $etape = self::COHORTE_A_FINIR;
-            $this->moodle->ajouterACohorte($this->cohorte($c), $identifiant);
+            $cohorte = $this->cohorte($c);
+            if ($cohorte === null) {
+                // M2 hors de sa promotion (spec de la réinscription des anciens, Q10) : compte créé, cohorte à poser à la main.
+                return ['statut' => $this->journaliser($c, self::COHORTE_A_FINIR, 'Compte créé ; cohorte d\'option M2 à poser à la main sur eCampus.', $auteur), 'general' => false];
+            }
+            $this->moodle->ajouterACohorte($cohorte, $identifiant);
 
             return ['statut' => $this->journaliser($c, self::CREE, null, $auteur), 'general' => false];
         } catch (EchecEcampus $e) {
@@ -230,7 +235,8 @@ final class ComptesEcampus
     /** @param  array<string, mixed>  $compte */
     private function porteLaMarque(Candidature $c, array $compte): bool
     {
-        return strcasecmp((string) ($compte['idnumber'] ?? ''), (string) $c->matricule) === 0;
+        // Après la reprise d'un matricule ACMA (15m), la marque reste l'ancien matricule, porté par l'identifiant figé.
+        return strcasecmp((string) ($compte['idnumber'] ?? ''), filled($c->identifiant_ecampus) ? (string) $c->identifiant_ecampus : (string) $c->matricule) === 0;
     }
 
     private function creer(Candidature $c, string $identifiant): void
@@ -260,9 +266,10 @@ final class ComptesEcampus
         ], fn (string $valeur): bool => $valeur !== ''));
     }
 
-    private function cohorte(Candidature $c): string
+    /** Cohorte de la promotion d'accueil (15l) ; null en M2 hors de sa promotion. */
+    private function cohorte(Candidature $c): ?string
     {
-        return ExportsRetenus::cohorteParDefaut($c->campagne);
+        return PromotionAccueil::cohorte($c);
     }
 
     private function telephone(?string $numero): string

@@ -1,4 +1,5 @@
 import { getLocale } from 'next-intl/server';
+import { contenuEnveloppe } from './enveloppe';
 
 import type {
   ApiResult,
@@ -139,7 +140,7 @@ async function apiCall<T>(
       };
     }
 
-    return { ok: true, data: (payload as { data?: T })?.data ?? (payload as T) };
+    return { ok: true, data: contenuEnveloppe<T>(payload) };
   } catch (error) {
     return {
       ok: false,
@@ -303,6 +304,8 @@ export interface MyCandidature extends CandidatureProfile {
   date_paiement: string | null;
   recipisse_available: boolean;
   lettre_admission_available: boolean;
+  /** Ancien auditeur réinscrit depuis l'archive ACMA : pas d'annonce d'admission ni de communiqué. */
+  reinscrit_acma?: boolean;
   has_photo: boolean;
   photo_url: string | null;
   documents: CandidatureDocumentItem[];
@@ -338,6 +341,8 @@ export interface ScolaritePalier {
   paye: number;
   reste: number;
   solde: boolean;
+  /** Part du payé que la scolarité n'a pas encore confirmée : le palier n'est « soldé » qu'une fois confirmé. */
+  a_confirmer?: number;
   en_retard: boolean;
   /** Date ISO (YYYY-MM-DD) ; null pour l'inscription, dont l'échéance est un texte. */
   echeance: string | null;
@@ -351,6 +356,12 @@ export interface ScolariteVersement {
   reference: string;
   /** Reçu en vigueur émis par le service financier, ou null. */
   recu: { uuid: string; numero: string } | null;
+  /** Reçu annulé que le reçu en vigueur remplace (correction d'un versement), téléchargeable. Absent d'une API antérieure. */
+  remplace?: { uuid: string; numero: string; annule_le: string | null } | null;
+  /** Jour de la vérification par la scolarité (AAAA-MM-JJ) ; null : reçu bancaire à présenter. Absent d'une API antérieure. */
+  confirme_le?: string | null;
+  /** `reglement` : part d'un règlement d'organisme, sans reçu à présenter par l'auditeur. Absent d'une API antérieure. */
+  origine?: 'auditeur' | 'reglement';
 }
 
 export type AccesEtat = 'bloque' | 'en_preparation' | 'disponible';
@@ -365,13 +376,32 @@ export interface MaScolarite {
   du_total: number | null;
   remise: number | null;
   verse: number;
+  /** Part du versé à confirmer par la scolarité : elle ne compte pas encore pour l'accès. Absente d'une API antérieure. */
+  a_confirmer?: number;
   reste: number | null;
+  /** Avance du compte de l'auditeur (versé au-delà du dû, ADR-0013), affichée « Avance ». */
+  avance: number;
+  /** Alias de `avance`, conservé jusqu'au sous-lot D2 pour une API pas encore à jour. */
   trop_percu: number;
   en_retard: boolean;
   paliers: ScolaritePalier[];
   versements: ScolariteVersement[];
-  /** `mot_de_passe_connu` faux : auditeur d'une promotion antérieure, il garde son mot de passe eCampus. */
-  acces: { etat: AccesEtat; foad_url?: string; reste_inscription?: number; mot_de_passe_connu?: boolean; lettre_disponible?: boolean };
+  /**
+   * `mot_de_passe_connu` faux : auditeur d'une promotion antérieure, il garde son mot de passe eCampus.
+   * `regulariser_avant` (AAAA-MM-JJ) : accès accordé avant paiement, droits à régulariser avant cette date.
+   */
+  acces: {
+    etat: AccesEtat;
+    foad_url?: string;
+    reste_inscription?: number;
+    /** Droits payés, accès en attente de la confirmation du versement par la scolarité : rien à payer. */
+    confirmation_en_attente?: boolean;
+    /** Faux quand l'argent à confirmer vient d'un organisme : l'auditeur n'a pas de reçu à présenter. */
+    recu_a_presenter?: boolean;
+    mot_de_passe_connu?: boolean;
+    lettre_disponible?: boolean;
+    regulariser_avant?: string;
+  };
 }
 
 export interface AccesRevele {
@@ -413,7 +443,11 @@ export interface MonParcours {
   maquette_validee: boolean;
   inscrit: boolean;
   credits_total: number;
-  semestres: { numero: number; credits: number; ues: ParcoursUe[] }[];
+  /**
+   * `numero` : semestre enregistré dans la maquette (clé stable) ; `numero_affiche` :
+   * numéro à montrer, selon le réglage de la promotion (S1-S4 ou S7-S10).
+   */
+  semestres: { numero: number; numero_affiche: number; credits: number; ues: ParcoursUe[] }[];
 }
 
 /** Parcours et maquette de l'inscription en cours ; 404 `auditeur_missing` sans inscription. */
@@ -425,6 +459,8 @@ export interface ResultatUe {
   code: string;
   intitule: string;
   semestre: number;
+  /** Numéro à montrer, selon le réglage de la promotion (S1-S4 ou S7-S10). */
+  semestre_affiche: number;
   credits: number;
   partie: 'ecrite' | 'soutenance';
   note: number | null;
@@ -440,6 +476,8 @@ export interface ResultatPublie {
   niveau: string;
   parcours: string | null;
   session: 'normale' | 'rattrapage';
+  /** Numéro affiché du semestre pour une délibération de semestre, null pour l'année. */
+  semestre: number | null;
   publie_le: string | null;
   requetes_jusqu_au: string | null;
   decision: 'AD' | 'AS' | 'AJ';
@@ -466,6 +504,14 @@ export interface DocumentVerifie {
   titulaire: string;
   statut: 'authentique' | 'revoque';
   revoque_le: string | null;
+}
+
+/** Le PDF présenté (empreinte SHA-256 calculée par le navigateur) est-il celui qui a été délivré ? */
+export function verifierContenuDocument(code: string, empreinte: string): Promise<ApiResult<DocumentVerifie & { conforme?: boolean }>> {
+  return apiGet<DocumentVerifie & { conforme?: boolean }>(
+    `/documents/verification/${encodeURIComponent(code)}?empreinte=${encodeURIComponent(empreinte)}`,
+    { noStore: true },
+  );
 }
 
 /** Résultats publiés de l'auditeur connecté (rien avant la publication). */
@@ -593,7 +639,7 @@ export async function uploadPhoto(
         errors: errorPayload.errors,
       };
     }
-    const data = (payload as { data?: UploadPhotoResponse })?.data ?? (payload as UploadPhotoResponse);
+    const data = contenuEnveloppe<UploadPhotoResponse>(payload);
     return { ok: true, data };
   } catch (error) {
     return {
@@ -675,7 +721,7 @@ export async function uploadCandidatureDocument(
         errors: errorPayload.errors,
       };
     }
-    const data = (payload as { data?: CandidatureDocumentItem })?.data ?? (payload as CandidatureDocumentItem);
+    const data = contenuEnveloppe<CandidatureDocumentItem>(payload);
     return { ok: true, data };
   } catch (error) {
     return {
@@ -780,6 +826,28 @@ export function getMyEmploiDuTemps(token: string, semaine?: string): Promise<Api
   return apiGet<EmploiDuTempsAuditeur>(`/applications/me/emploi-du-temps${query}`, { token, noStore: true });
 }
 
+export interface EpreuveAuditeur {
+  id: string;
+  session: string;
+  rattrapage: boolean;
+  date: string;
+  debut: string;
+  fin: string;
+  ecue: string;
+  intitule: string | null;
+  salle: string | null;
+}
+
+export interface ExamensAuditeur {
+  autorise: boolean;
+  epreuves: EpreuveAuditeur[];
+}
+
+/** GET /applications/me/examens — épreuves des plannings d'examens publiés où l'auditeur est convoqué, avec sa salle. */
+export function getMyExamens(token: string): Promise<ApiResult<ExamensAuditeur>> {
+  return apiGet<ExamensAuditeur>('/applications/me/examens', { token, noStore: true });
+}
+
 /** GET /applications/me/memoire — `data` null tant qu'aucun dossier de mémoire n'est ouvert. */
 export function getMyMemoire(token: string): Promise<ApiResult<MonMemoire | null>> {
   return apiGet<MonMemoire | null>('/applications/me/memoire', { token, noStore: true });
@@ -811,6 +879,14 @@ export interface CalendrierAuditeur {
   evenements: EvenementCalendrierAuditeur[];
   /** Communiqués signés et diffusés de son niveau (lot 12b). */
   communiques: CommuniqueAuditeur[];
+}
+
+/**
+ * GET /lettre-acces/{jeton} — le lien de la lettre d'accès (SMS) est-il encore
+ * valable ? Ne consomme rien ; 410 pour un lien fermé.
+ */
+export function getLienLettreAcces(jeton: string, visiteur: Record<string, string> = {}): Promise<ApiResult<{ expire_le: string }>> {
+  return apiGet<{ expire_le: string }>(`/lettre-acces/${encodeURIComponent(jeton)}`, { headers: visiteur, noStore: true });
 }
 
 /** GET /applications/me/calendrier — `data` null tant qu'aucun calendrier n'est publié. */

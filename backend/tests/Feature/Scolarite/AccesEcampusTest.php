@@ -25,7 +25,9 @@ use Illuminate\Support\Str;
 uses()->group('scolarite');
 
 beforeEach(function (): void {
+    $this->administrateur = tap(User::factory()->create(['email' => 'admin-'.Str::random(6).'@pssfp.local']), fn (User $u) => $u->assignRole('admin'));
     $this->seed([PaysSeeder::class, RegionsCamerounSeeder::class, DepartementsCamerounSeeder::class, RolePermissionSeeder::class]);
+    $this->encaisseur = tap(User::factory()->create(['email' => 'sf-'.Str::random(5).'@pssfp.local']), fn (User $u) => $u->assignRole('service_financier'));
     $this->responsable = tap(User::factory()->create(['email' => 'resp-'.Str::random(5).'@pssfp.local']), fn (User $u) => $u->assignRole('scolarite_responsable'));
     $this->admin = tap(User::factory()->create(['email' => 'adm-'.Str::random(5).'@pssfp.local']), fn (User $u) => $u->assignRole('admin'));
     $this->campagne = CampagneCandidature::factory()->create(['nom' => ['fr' => 'Année académique 2026-2027'], 'promotion_numero' => 14]);
@@ -47,9 +49,9 @@ beforeEach(function (): void {
             $this->sms[] = [$tel, $texte];
         });
     });
-    $this->verser = fn (int $montant = 185000) => app(RegistreVersements::class)->enregistrer($this->inscription->fresh(), [
+    $this->verser = fn (int $montant = 185000) => verserConfirme($this->inscription->fresh(), [
         'montant' => $montant, 'date_versement' => '2026-11-02', 'mode' => 'virement', 'reference' => 'BOR-'.Str::random(8), 'payeur' => 'auditeur',
-    ], $this->responsable);
+    ], $this->encaisseur);
     $this->etat = fn (): string => AccesEcampus::etat(Candidature::query()->findOrFail($this->dossier->id));
     $this->compteCree = fn () => $this->dossier->forceFill(['ecampus_statut' => ComptesEcampus::CREE])->save();
 });
@@ -112,7 +114,7 @@ it('remet le code et l\'envoi manuel selon la nouvelle règle', function (): voi
     expect($frais())->toBeTrue()
         ->and(IdentifiantsMoodle::remettables($this->dossier->fresh()))->toBeTrue();
 
-    app(RegistreVersements::class)->annuler($v, 'Erreur', $this->responsable);
+    app(RegistreVersements::class)->annuler($v, 'Erreur', $this->administrateur);
     expect($frais())->toBeFalse();
 });
 
@@ -147,7 +149,7 @@ describe('SMS « accès disponibles »', function (): void {
         expect($r->sms)->toBeTrue()
             ->and($this->sms)->toHaveCount(1)
             ->and($this->sms[0][0])->toBe('+237699000001')
-            ->and($this->sms[0][1])->toBe('PSSFP : vos acces FOAD sont disponibles dans votre espace apply.pssfp.org.')
+            ->and($this->sms[0][1])->toBe('PSSFP : vos acces FOAD sont disponibles dans votre espace apply.pssfp.org')
             ->and($this->sms[0][1])->not->toContain((string) $this->dossier->moodle_password)
             ->and(strlen($this->sms[0][1]))->toBeLessThanOrEqual(160);
 
@@ -158,7 +160,7 @@ describe('SMS « accès disponibles »', function (): void {
     it('ne repart pas après annulation puis ressaisie', function (): void {
         ($this->compteCree)();
         $v = ($this->verser)()->versement;
-        app(RegistreVersements::class)->annuler($v, 'Erreur', $this->responsable);
+        app(RegistreVersements::class)->annuler($v, 'Erreur', $this->administrateur);
         ($this->verser)();
 
         expect($this->sms)->toHaveCount(1);
@@ -174,6 +176,8 @@ describe('SMS « accès disponibles »', function (): void {
     it('ne fait pas échouer le versement si la passerelle tombe, et peut être renvoyé', function (): void {
         ($this->compteCree)();
         $this->smsEnPanne = true;
+        // Sans e-mail : aucun canal ne passe (l'e-mail de secours est couvert par LienLettreAccesTest).
+        $this->dossier->forceFill(['email' => null])->save();
 
         $r = ($this->verser)();
         expect($r->sms)->toBeFalse()

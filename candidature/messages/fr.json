@@ -697,6 +697,9 @@
       "recipisse": "Télécharger mon récépissé",
       "retenuTitle": "Félicitations, vous êtes retenu(e) !",
       "retenuLead": "Le jury de sélection a retenu votre candidature au Programme Supérieur de Spécialisation en Finances Publiques.",
+      "reinscritTitle": "Bon retour au PSSFP !",
+      "reinscritLead": "Votre réinscription au Programme Supérieur de Spécialisation en Finances Publiques est enregistrée, sous votre matricule habituel.",
+      "reinscritNextSteps": "Réglez vos droits d'inscription et présentez votre reçu bancaire à la scolarité : vos accès à la plateforme de formation s'ouvriront dès la confirmation, et vous recevrez alors le lien de votre lettre d'accès par SMS et par e-mail.",
       "nextStepsTitle": "Prochaines étapes",
       "nextStepsDefault": "Vous recevrez une convocation par SMS et par e-mail précisant les modalités d'inscription définitive et le calendrier de la rentrée. Gardez votre téléphone joignable et revenez régulièrement sur cet espace.",
       "commentTitle": "Mot du comité d'admission",
@@ -759,7 +762,14 @@
       "enRetard": "En retard",
       "echeance": "Échéance : {date}",
       "remise": "Remise accordée : {montant}",
-      "tropPercu": "Trop-perçu : {montant}",
+      "avance": "Avance : {montant}",
+      "aConfirmer": "dont {montant} à confirmer",
+      "aConfirmerConsigne": "Présentez à la scolarité le reçu bancaire original de chaque versement à confirmer : tant qu'il n'est pas confirmé, il ne compte pas pour votre accès aux cours.",
+      "colConfirmation": "Vérification",
+      "confirmeLe": "Vérifié le {date}",
+      "aPresenter": "Reçu bancaire à présenter à la scolarité",
+      "confirmationEnCours": "Confirmation en cours",
+      "palierAConfirmer": "Versé, en attente de confirmation par la scolarité",
       "versementsTitre": "Mes versements ({count})",
       "aucunVersement": "Aucun versement enregistré pour l'instant.",
       "colDate": "Date",
@@ -768,11 +778,14 @@
       "colReference": "Référence",
       "colRecu": "Reçu",
       "recuTelecharger": "Télécharger le reçu",
+      "remplaceRecu": "Remplace le reçu {numero}, annulé le {date}",
+      "remplaceRecuSansDate": "Remplace le reçu {numero}, annulé",
+      "recuAnnuleTelecharger": "Télécharger le reçu annulé",
       "recuEnAttente": "—",
       "recuError": "Le reçu n'a pas pu être téléchargé. Réessayez dans quelques instants.",
       "releve": "Télécharger mon relevé (PDF)",
       "releveError": "Le relevé n'a pas pu être produit. Réessayez dans quelques instants.",
-      "note": "Les versements sont enregistrés par la scolarité du PSSFP à réception du bordereau. Le bordereau de la banque fait foi.",
+      "note": "Les versements sont enregistrés par le service financier du PSSFP, puis vérifiés par la scolarité sur le reçu bancaire original. Le bordereau de la banque fait foi.",
       "fraisDossier": "Les frais de dossier (50 000 FCFA) ne sont pas compris dans ces montants.",
       "niveaux": {
         "M1": "Master 1",
@@ -804,7 +817,11 @@
       "ouvrir": "Ouvrir eCampus",
       "conseil": "Ce mot de passe vous est propre et ne change pas : ne le communiquez à personne.",
       "bloque": "Vos accès seront disponibles dès le règlement de l'inscription : il reste {reste} à payer.",
+      "confirmationRecu": "Présentez votre reçu à la scolarité pour faire confirmer votre versement : vos accès seront disponibles dès sa confirmation.",
+      "confirmationEnCours": "Votre versement est en cours de confirmation par la scolarité : vos accès seront disponibles dès sa confirmation.",
       "preparation": "Votre inscription est réglée : vos accès sont en préparation. Vous serez prévenu par SMS dès qu'ils seront prêts.",
+      "preparationAnticipe": "Vos accès sont en préparation. Vous serez prévenu par SMS dès qu'ils seront prêts.",
+      "anticipe": "Accès accordé avant paiement : à régulariser avant le {date}.",
       "consultation": "Consultation en lecture seule : le mot de passe n'est pas affiché.",
       "erreurs": {
         "indisponible": "Vos accès ne sont pas encore disponibles.",
@@ -1204,9 +1221,16 @@
       "aucunTitre": "Pas encore de résultats publiés",
       "aucun": "Vos résultats apparaîtront ici dès leur publication, après la délibération du jury.",
       "annee": "Année {annee} · {session}",
+      "semestre": "Année {annee} · Semestre {semestre} · {session}",
       "session": {
         "normale": "session normale",
-        "rattrapage": "après rattrapage"
+        "rattrapage": "après rattrapage",
+        "admission": "jury d'admission"
+      },
+      "decisionSemestre": {
+        "AD": "Semestre validé",
+        "AS": "Semestre validé",
+        "AJ": "Semestre non validé"
       },
       "decision": {
         "AD": "Admis(e)",
@@ -1234,6 +1258,7 @@
         "non_acquise": "Non acquise"
       },
       "releve": "Relevé de notes (PDF)",
+      "releveSemestre": "Relevé de notes du semestre (PDF)",
       "attestation": "Attestation de réussite (PDF)",
       "certificatTitre": "Certificat de scolarité",
       "certificat": "Certificat de scolarité de l'année en cours (PDF)",
@@ -1345,6 +1370,15 @@
         "distanciel": "À distance",
         "hybride": "Hybride"
       }
+    },
+    "examens": {
+      "eyebrow": "Mes examens",
+      "titre": "Épreuves auxquelles vous êtes convoqué",
+      "intro": "Planning publié par la scolarité. Présentez-vous dans la salle indiquée, muni de votre carte d'auditeur.",
+      "nonAutorise": "Une échéance de vos frais de scolarité est en retard : vous n'êtes pas autorisé à composer tant que votre situation n'est pas régularisée. Rapprochez-vous du service financier.",
+      "rattrapage": "Rattrapage",
+      "salle": "Salle : {salle}",
+      "salleAVenir": "Salle communiquée ultérieurement"
     }
   },
   "verification": {
@@ -1356,6 +1390,40 @@
     "numero": "Numéro",
     "titulaire": "Titulaire",
     "date": "Délivré le",
-    "aide": "Comparez ces informations avec le document présenté. Un document révoqué n'a plus de valeur."
+    "aide": "Comparez ces informations avec le document présenté. Un document révoqué n'a plus de valeur.",
+    "contenu": {
+      "title": "Vérifier le contenu du document",
+      "intro": "Le code confirme qu'un document a bien été délivré. Pour vous assurer que le fichier qu'on vous a remis n'a pas été modifié, choisissez-le ci-dessous.",
+      "label": "Fichier PDF reçu",
+      "confidentialite": "Le fichier reste sur votre appareil : seule son empreinte numérique est comparée.",
+      "etat": {
+        "calcul": "Vérification en cours…",
+        "conforme": "Ce fichier est identique au document délivré par le PSSFP.",
+        "different": "Ce fichier est différent du document délivré : il a été modifié ou ce n'est pas le bon fichier. Ne vous y fiez pas et rapprochez-vous de la scolarité.",
+        "indisponible": "La vérification n'a pas pu aboutir. Réessayez dans quelques minutes.",
+        "trop_lourd": "Ce fichier dépasse 20 Mo : un document du PSSFP est bien plus léger.",
+        "pas_pdf": "Choisissez un fichier PDF."
+      }
+    }
+  },
+  "lienLettre": {
+    "title": "Votre lettre d'accès FOAD",
+    "intro": "Pour télécharger votre lettre d'accès (matricule et mot de passe eCampus), confirmez votre date de naissance.",
+    "dateLabel": "Date de naissance",
+    "dateHelp": "Celle de votre dossier de candidature.",
+    "submit": "Télécharger ma lettre (PDF)",
+    "validite": "Ce lien personnel expire le {date}. Ne le transmettez à personne.",
+    "invalide": "Ce lien n'est plus valable : il a expiré, a déjà servi plusieurs fois ou a été remplacé par un nouveau lien.",
+    "invalideAide": "Connectez-vous à votre espace pour retrouver votre lettre, ou demandez un nouveau lien à la scolarité.",
+    "connexion": "Se connecter à mon espace",
+    "erreurs": {
+      "date": "Date de naissance incorrecte. Il vous reste {restantes, plural, one {# essai} other {# essais}}.",
+      "verrouille": "Trop d'essais : ce lien est désormais fermé. Connectez-vous à votre espace ou demandez un nouveau lien à la scolarité.",
+      "invalide": "Ce lien n'est plus valable. Connectez-vous à votre espace ou demandez un nouveau lien à la scolarité.",
+      "non_prete": "Votre lettre n'est pas encore prête. Réessayez plus tard ou rapprochez-vous de la scolarité.",
+      "limite": "Trop de tentatives depuis cet appareil. Réessayez dans quelques minutes.",
+      "indisponible": "Le service est momentanément indisponible. Réessayez dans quelques instants.",
+      "format": "Saisissez votre date de naissance."
+    }
   }
 }

@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Filament\Resources\DocumentDelivreResource;
+use App\Filament\Resources\DocumentDelivreResource\Pages\ListDocumentsDelivres;
 use App\Models\Auditeur;
 use App\Models\BaremeScolarite;
 use App\Models\DocumentDelivre;
@@ -19,13 +21,17 @@ use App\Services\Lmd\Deliberations;
 use App\Services\Lmd\DocumentsOfficiels;
 use App\Services\Lmd\ImportMaquettes;
 use App\Services\Lmd\InscriptionsPedagogiques;
+use App\Services\Lmd\NumerotationSemestres;
 use App\Support\CandidatureObjectStorage;
 use Database\Seeders\DepartementsCamerounSeeder;
 use Database\Seeders\PaysSeeder;
 use Database\Seeders\RegionsCamerounSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\Str;
+use Spatie\Activitylog\Models\Activity;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 uses()->group('lmd', 'applications');
 
@@ -110,7 +116,7 @@ it('délivre un relevé numéroté, vérifiable, et sert le même fichier ensuit
     $premier = $this->withToken(($this->jeton)($this->admis))->get($url)->assertOk()->assertHeader('Content-Type', 'application/pdf')->getContent();
     $second = $this->withToken(($this->jeton)($this->admis))->get($url)->assertOk()->getContent();
 
-    $doc = DocumentDelivre::query()->sole();
+    $doc = DocumentDelivre::query()->where('type', DocumentDelivre::RELEVE)->sole();
     expect($premier)->toBe($second)->toStartWith('%PDF')
         ->and($doc->numero)->toBe('RN-2026-000001')
         ->and($doc->sha256)->toBe(hash('sha256', $premier));
@@ -124,17 +130,27 @@ it('délivre un relevé numéroté, vérifiable, et sert le même fichier ensuit
     $this->getJson('/v1/documents/verification/INCONNU12345')->assertNotFound();
 });
 
-it('refuse l\'attestation à un auditeur en retard de paiement, puis la délivre après une levée tracée', function (): void {
+it('refuse l\'attestation et le relevé à un auditeur en retard de paiement, puis les délivre après une levée tracée', function (): void {
     ($this->publier)();
     $this->admis->bareme->update(['tranche1_echeance' => now()->subMonth()->toDateString()]);
     Versement::factory()->create(['inscription_annuelle_id' => $this->admis->id, 'montant' => 185000]);
     $url = '/v1/applications/me/documents-officiels/attestation_reussite?deliberation='.$this->d->uuid;
 
     $this->withToken(($this->jeton)($this->admis))->get($url)->assertStatus(409)->assertJsonPath('code', 'document_indisponible');
-    $this->withToken(($this->jeton)($this->admis))->get('/v1/applications/me/documents-officiels/releve_notes?deliberation='.$this->d->uuid)->assertOk();
+    // Décision D5 (lot 19) : le relevé de notes est retenu lui aussi ; les résultats restent visibles, avec le motif.
+    $releve = '/v1/applications/me/documents-officiels/releve_notes?deliberation='.$this->d->uuid;
+    $this->withToken(($this->jeton)($this->admis))->get($releve)->assertStatus(409)->assertJsonPath('code', 'document_indisponible');
+    $this->withToken(($this->jeton)($this->admis))->getJson('/v1/applications/me/resultats')->assertOk()
+        ->assertJsonPath('data.resultats.0.decision', 'AD')
+        ->assertJsonPath('data.resultats.0.documents.releve_notes', 'Une échéance de vos frais de scolarité est en retard : rapprochez-vous de la scolarité.');
+    $documents = app(DocumentsOfficiels::class);
+    // Les deux auditeurs partagent le barème : tous deux sont en retard, donc non autorisés à composer.
+    expect(array_keys($documents->nonEnRegle([$this->admis->id, $this->ajourne->id])))->toEqualCanonicalizing([$this->admis->id, $this->ajourne->id]);
 
-    app(DocumentsOfficiels::class)->leverRestriction($this->admis->refresh(), 'Échéancier signé le 07/11/2026', $this->responsable);
+    $documents->leverRestriction($this->admis->refresh(), 'Échéancier signé le 07/11/2026', $this->responsable);
     $this->withToken(($this->jeton)($this->admis))->get($url)->assertOk();
+    $this->withToken(($this->jeton)($this->admis))->get($releve)->assertOk();
+    expect($documents->nonEnRegle([$this->admis->id, $this->ajourne->id]))->toBe([$this->ajourne->id => true]);
     expect(DocumentDelivre::query()->where('type', 'attestation_reussite')->value('numero'))->toBe('AR-2026-000001');
 });
 
@@ -152,9 +168,23 @@ it('révoque les relevés de la délibération rectifiée', function (): void {
     expect($doc->refresh()->estRevoque())->toBeTrue()->and($doc->revoque_motif)->toContain('PVD-2026-2027-0002');
 });
 
-it('délivre le certificat de scolarité de l\'année en cours', function (): void {
-    $this->withToken(($this->jeton)($this->admis))->get('/v1/applications/me/documents-officiels/certificat_scolarite')->assertOk();
-    expect(DocumentDelivre::query()->where('type', 'certificat_scolarite')->value('numero'))->toBe('CS-2026-000001');
+it('ne sert le certificat de scolarité à l\'auditeur qu\'une fois délivré par la scolarité', function (): void {
+    $jeton = ($this->jeton)($this->admis);
+    // Lot 25 : l'auditeur ne le produit plus lui-même.
+    $this->withToken($jeton)->get('/v1/applications/me/documents-officiels/certificat_scolarite')->assertStatus(409);
+    $this->withToken($jeton)->getJson('/v1/applications/me/resultats')->assertOk()->assertJsonPath('data.certificat_scolarite', fn (?string $m): bool => str_contains((string) $m, 'délivré par la scolarité'));
+    expect(DocumentDelivre::query()->where('type', 'certificat_scolarite')->exists())->toBeFalse();
+
+    $documents = app(DocumentsOfficiels::class);
+    $financier = tap(User::factory()->create(['email' => 'fin-'.Str::random(5).'@pssfp.local']), fn (User $u) => $u->assignRole('service_financier'));
+    expect(fn () => $documents->delivrerCertificat($this->admis->auditeur, $financier))->toThrow(HttpException::class);
+    $document = $documents->delivrerCertificat($this->admis->auditeur, $this->responsable);
+
+    app('auth')->forgetGuards();
+    $this->withToken($jeton)->get('/v1/applications/me/documents-officiels/certificat_scolarite')->assertOk();
+    $this->withToken($jeton)->getJson('/v1/applications/me/resultats')->assertOk()->assertJsonPath('data.certificat_scolarite', null);
+    expect($document->numero)->toBe('CS-2026-000001')
+        ->and($documents->delivrerCertificat($this->admis->auditeur, $this->responsable)->id)->toBe($document->id);
 });
 
 it('constate sur le PV papier la signature d\'un membre sans compte, de façon tracée', function (): void {
@@ -166,6 +196,98 @@ it('constate sur le PV papier la signature d\'un membre sans compte, de façon t
 
     $this->service->constaterSignature($this->d->refresh(), $sansCompte, $this->responsable);
 
-    $this->service->publier($this->d->refresh(), $this->responsable);
+    // Lot 16a : une signature constatée sur papier exige le scan du PV signé.
+    $scan = tempnam(sys_get_temp_dir(), 'pv');
+    file_put_contents($scan, "%PDF-1.4\nPV signé");
+    $this->service->publier($this->d->refresh(), $this->responsable, $scan);
     expect(ParticipationDeliberation::query()->where('membre_jury_id', $sansCompte->id)->value('signature_constatee_par'))->toBe($this->responsable->id);
+});
+
+it('donne dans les résultats le semestre à afficher selon la promotion, le semestre enregistré restant le même', function (): void {
+    ($this->publier)();
+
+    $this->withToken(($this->jeton)($this->admis))->getJson('/v1/applications/me/resultats')->assertOk()
+        ->assertJsonPath('data.resultats.0.ues.0.semestre', 7)
+        ->assertJsonPath('data.resultats.0.ues.0.semestre_affiche', 1);
+
+    $this->admis->auditeur->candidature->campagne->update(['numerotation_semestres' => NumerotationSemestres::LMD]);
+    app('auth')->forgetGuards();
+    $this->withToken(($this->jeton)($this->admis))->getJson('/v1/applications/me/resultats')->assertOk()
+        ->assertJsonPath('data.resultats.0.ues.0.semestre', 7)
+        ->assertJsonPath('data.resultats.0.ues.0.semestre_affiche', 7);
+});
+
+it('numérote les semestres d\'un nouveau relevé selon la promotion, sans jamais refaire un relevé délivré', function (): void {
+    ($this->publier)();
+    $donnees = [];
+    $capture = true;
+    View::composer('pdf.lmd.releve-notes', function ($view) use (&$donnees, &$capture): void {
+        if ($capture) {
+            $donnees[] = $view->getData();
+        }
+    });
+    $html = function (array $d) use (&$capture): string {
+        $capture = false;
+        $rendu = view('pdf.lmd.releve-notes', $d)->render();
+        $capture = true;
+
+        return $rendu;
+    };
+    $url = '/v1/applications/me/documents-officiels/releve_notes?deliberation='.$this->d->uuid;
+
+    // Réglage par défaut : S1 et S2 pour le M1.
+    $premier = $this->withToken(($this->jeton)($this->admis))->get($url)->assertOk()->getContent();
+    expect($donnees)->toHaveCount(1)
+        ->and($html($donnees[0]))->toContain('>S1</td>')->toContain('>S2</td>')->not->toContain('>S7</td>');
+
+    // La promotion passe en LMD : le relevé délivré reste le même fichier, sans nouveau rendu.
+    $this->admis->auditeur->candidature->campagne->update(['numerotation_semestres' => NumerotationSemestres::LMD]);
+    app('auth')->forgetGuards();
+    $second = $this->withToken(($this->jeton)($this->admis))->get($url)->assertOk()->getContent();
+    $doc = DocumentDelivre::query()->where('type', DocumentDelivre::RELEVE)->sole();
+    expect($second)->toBe($premier)
+        ->and($donnees)->toHaveCount(1)
+        ->and($doc->sha256)->toBe(hash('sha256', $premier))
+        ->and(Storage::disk(CandidatureObjectStorage::DISK)->get($doc->chemin))->toBe($premier);
+
+    // Un nouveau relevé de la promotion suit le réglage : S7 et S8.
+    app('auth')->forgetGuards();
+    $this->withToken(($this->jeton)($this->ajourne))->get($url)->assertOk();
+    expect($donnees)->toHaveCount(2)
+        ->and($html($donnees[1]))->toContain('>S7</td>')->toContain('>S8</td>')->not->toContain('>S1</td>');
+});
+
+it('dit si le PDF présenté est bien celui délivré, sans jamais renvoyer l\'empreinte conservée', function (): void {
+    ($this->publier)();
+    $url = '/v1/applications/me/documents-officiels/releve_notes?deliberation='.$this->d->uuid;
+    $pdf = $this->withToken(($this->jeton)($this->admis))->get($url)->assertOk()->getContent();
+    $doc = DocumentDelivre::query()->where('type', DocumentDelivre::RELEVE)->sole();
+    app('auth')->forgetGuards();
+    $verif = '/v1/documents/verification/'.$doc->code_verification;
+
+    $this->getJson($verif)->assertOk()->assertJsonMissingPath('data.conforme');
+    $this->getJson($verif.'?empreinte='.hash('sha256', $pdf))->assertOk()->assertJsonPath('data.conforme', true)->assertJsonMissing(['sha256' => $doc->sha256]);
+    $this->getJson($verif.'?empreinte='.hash('sha256', $pdf.' falsifié'))->assertOk()->assertJsonPath('data.conforme', false)->assertJsonPath('data.statut', 'authentique');
+    $this->getJson($verif.'?empreinte=pas-une-empreinte')->assertOk()->assertJsonMissingPath('data.conforme');
+});
+
+it('tient le registre des documents délivrés : liste, téléchargement tracé et révocation, réservés à la scolarité', function (): void {
+    config()->set('pssfp.filament.require_2fa', false);
+    ($this->publier)();
+    $releve = app(DocumentsOfficiels::class)->obtenir(DocumentDelivre::RELEVE, $this->admis->auditeur, $this->d->refresh());
+    $pv = DocumentDelivre::query()->where('type', DocumentDelivre::PV)->sole();
+
+    $this->actingAs($this->rapporteur)->get(DocumentDelivreResource::getUrl())->assertForbidden();
+    $this->actingAs($this->responsable)->get(DocumentDelivreResource::getUrl())->assertOk();
+
+    Livewire::test(ListDocumentsDelivres::class)
+        ->assertCanSeeTableRecords([$releve, $pv])
+        ->assertTableActionVisible('telecharger', $releve)
+        ->assertTableActionHidden('revoquer', $pv)
+        ->callTableAction('telecharger', $releve)->assertFileDownloaded(mb_strtolower($releve->numero).'.pdf')
+        ->callTableAction('revoquer', $releve, ['motif' => 'Erreur sur le nom du titulaire'])->assertHasNoTableActionErrors()
+        ->filterTable('revoque', true)->assertCanSeeTableRecords([$releve])->assertCanNotSeeTableRecords([$pv]);
+
+    expect($releve->refresh()->estRevoque())->toBeTrue()
+        ->and(Activity::query()->where('event', 'document_consulte')->sole()->causer_id)->toBe($this->responsable->id);
 });

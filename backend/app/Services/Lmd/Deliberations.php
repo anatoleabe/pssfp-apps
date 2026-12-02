@@ -6,11 +6,13 @@ namespace App\Services\Lmd;
 
 use App\Models\AcquisUe;
 use App\Models\Deliberation;
+use App\Models\DossierMemoire;
 use App\Models\EtapeSaisie;
 use App\Models\InscriptionAnnuelle;
 use App\Models\InscriptionPedagogique;
 use App\Models\Jury;
 use App\Models\MaquetteEcue;
+use App\Models\MaquetteUe;
 use App\Models\MembreJury;
 use App\Models\MesureJury;
 use App\Models\NoteEcue;
@@ -21,9 +23,12 @@ use App\Models\ResultatScenario;
 use App\Models\ResultatScenarioUe;
 use App\Models\Scenario;
 use App\Models\User;
+use App\Support\CandidatureObjectStorage;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 /**
@@ -35,19 +40,34 @@ final class Deliberations
 {
     public const SCENARIO_BASE = 'Application stricte des règles';
 
+    public const SCAN_MAX_OCTETS = 10 * 1024 * 1024;
+
     private const RANG_DECISION = ['AJ' => 0, 'AS' => 1, 'AD' => 2];
 
     public function __construct(private readonly CalculScenario $calcul) {}
 
-    /** @param  array{annee_academique: string, niveau: string, parcours_id?: ?int, session: string, jury_id?: ?int, date_deliberation?: ?string}  $data */
+    /** @param  array{annee_academique: string, niveau: string, parcours_id?: ?int, session: string, jury_id?: ?int, date_deliberation?: ?string, semestre?: ?int}  $data */
     public function creer(array $data, User $auteur): Deliberation
     {
         abort_unless($auteur->can(PermissionsLmd::DELIBERATION_PREPARER), 403);
+        $semestre = ($data['semestre'] ?? null) === null || $data['semestre'] === '' ? null : (int) $data['semestre'];
+        if ($semestre !== null && ($semestre < 1 || $semestre > 4 || NumerotationSemestres::niveau($semestre) !== $data['niveau'])) {
+            throw new InvalidArgumentException('Ce semestre n\'appartient pas à ce niveau : semestres 1 et 2 en Master 1, 3 et 4 en Master 2.');
+        }
+        if ($semestre === Deliberation::SEMESTRE_SOUTENANCE) {
+            throw new InvalidArgumentException('Le semestre 4 porte la soutenance : il se délibère avec l\'année, qui prononce « autorisé à soutenir ».');
+        }
+        if (($data['session'] ?? null) === Deliberation::ADMISSION && ($data['niveau'] !== 'M2' || $semestre !== null)) {
+            throw new InvalidArgumentException('Le jury d\'admission se tient en Master 2, sur l\'année entière, après les soutenances.');
+        }
+        $data['semestre'] = $semestre;
         $existe = Deliberation::query()->where('annee_academique', $data['annee_academique'])->where('niveau', $data['niveau'])
-            ->where('session', $data['session'])->where('parcours_id', $data['parcours_id'] ?? null)
+            ->where('session', $data['session'])->where('parcours_id', $data['parcours_id'] ?? null)->where('semestre', $semestre)
             ->where('statut', Deliberation::ARRETEE)->exists();
         if ($existe) {
-            throw new InvalidArgumentException('Une délibération arrêtée existe déjà pour cette année, ce niveau et cette session : rectifiez-la.');
+            throw new InvalidArgumentException($semestre === null
+                ? 'Une délibération arrêtée existe déjà pour cette année, ce niveau et cette session : rectifiez-la.'
+                : 'Une délibération arrêtée existe déjà pour ce semestre et cette session : rectifiez-la.');
         }
 
         return DB::transaction(function () use ($data, $auteur): Deliberation {
@@ -79,7 +99,11 @@ final class Deliberations
 
         $population = CalculScenario::population($d);
         if (! (clone $population)->exists()) {
-            $anomalies[] = new Anomalie(Anomalie::BLOQUANT, 'population_vide', 'Aucun auditeur inscrit à des UE pour cette année et ce niveau.');
+            $anomalies[] = new Anomalie(Anomalie::BLOQUANT, 'population_vide', match (true) {
+                $d->estAdmission() => 'Aucun auditeur autorisé à soutenir : arrêtez d\'abord la délibération annuelle des écrits.',
+                $d->estSemestrielle() => 'Aucun auditeur inscrit à des UE de ce semestre.',
+                default => 'Aucun auditeur inscrit à des UE pour cette année et ce niveau.',
+            });
 
             return $anomalies;
         }
@@ -90,8 +114,13 @@ final class Deliberations
             $anomalies[] = new Anomalie(Anomalie::AVERTISSEMENT, 'sans_inscription_pedagogique', "{$sansUe} inscription(s) de l'année sans UE : hors délibération.");
         }
 
-        $ecues = MaquetteEcue::query()->whereIn('maquette_ue_id',
-            InscriptionPedagogique::query()->whereIn('inscription_annuelle_id', (clone $population)->select('id'))->select('maquette_ue_id'))
+        if ($d->estAdmission()) {
+            return [...$anomalies, ...$this->prealablesAdmission($d)];
+        }
+
+        // L'UE de soutenance n'a pas de saisie de notes : sa note vient du jury de soutenance (spec lot 24c).
+        $ecues = MaquetteEcue::query()->whereIn('maquette_ue_id', CalculScenario::inscriptionsPedagogiques($d)->select('maquette_ue_id'))
+            ->whereHas('maquetteUe', fn ($q) => $q->where('partie', '<>', MaquetteUe::SOUTENANCE))
             ->get(['id', 'code']);
         $etapesAttendues = $d->session === EtapeSaisie::RATTRAPAGE ? [EtapeSaisie::EXAMEN] : EtapeSaisie::etapesDe(EtapeSaisie::NORMALE);
         $verrouillees = EtapeSaisie::query()->whereIn('maquette_ecue_id', $ecues->pluck('id'))->where('session', $d->session)
@@ -103,6 +132,24 @@ final class Deliberations
         }
 
         return $anomalies;
+    }
+
+    /**
+     * Préalables du jury d'admission (spec lot 24c) : les notes des écrits sont déjà arrêtées ;
+     * on signale les autorisés à soutenir dont le résultat de soutenance manque.
+     *
+     * @return list<Anomalie>
+     */
+    private function prealablesAdmission(Deliberation $d): array
+    {
+        $inscriptions = CalculScenario::population($d)->pluck('id');
+        $soutenus = DossierMemoire::query()->whereIn('inscription_annuelle_id', $inscriptions)
+            ->whereNotIn('statut', ['suspendu', 'abandon'])->with('etapes')->get()
+            ->filter(fn (DossierMemoire $dossier): bool => PvSoutenance::note($dossier) !== null)->count();
+        $sans = $inscriptions->count() - $soutenus;
+
+        return $sans === 0 ? [] : [new Anomalie(Anomalie::AVERTISSEMENT, 'soutenances_manquantes',
+            "{$sans} autorisé(s) à soutenir sans résultat de soutenance enregistré : ".($d->admis_seulement ? 'ils ne figureront pas au PV (admis seulement).' : 'ils resteront « autorisés à soutenir ».'))];
     }
 
     public function dupliquer(Scenario $source, string $libelle, User $auteur): Scenario
@@ -249,11 +296,15 @@ final class Deliberations
             if ($bloquants !== []) {
                 throw new InvalidArgumentException('Préalables bloquants : '.implode(' ', array_map(fn (Anomalie $a): string => $a->message, $bloquants)));
             }
-            $derniereNote = NoteEcue::query()->whereIn('inscription_pedagogique_id',
-                InscriptionPedagogique::query()->whereIn('inscription_annuelle_id', CalculScenario::population($d)->select('id'))->select('id'))
+            $derniereNote = NoteEcue::query()->whereIn('inscription_pedagogique_id', CalculScenario::inscriptionsPedagogiques($d)->select('id'))
                 ->max('updated_at');
             if ($scenario->calcule_at === null || ($derniereNote !== null && CarbonImmutable::parse($derniereNote)->gt($scenario->calcule_at))) {
                 throw new InvalidArgumentException('Des notes ont changé après le calcul du scénario retenu : recalculez-le.');
+            }
+            // Lot 17a : les UE reprises d'une délibération arrêtée ou rectifiée depuis le calcul sont périmées.
+            $dernierAppui = $d->appuis()->where('statut', Deliberation::ARRETEE)->max('arretee_at');
+            if ($dernierAppui !== null && CarbonImmutable::parse($dernierAppui)->gt($scenario->calcule_at)) {
+                throw new InvalidArgumentException('Une délibération dont celle-ci reprend les UE acquises a été arrêtée après le calcul du scénario retenu : recalculez-le.');
             }
 
             $resultats = ResultatScenario::query()->where('scenario_id', $scenario->id)->with('inscriptionAnnuelle.auditeur.candidature')->get();
@@ -273,6 +324,7 @@ final class Deliberations
                 AcquisUe::query()->where('deliberation_id', $d->rectifie_id)->delete();
                 Deliberation::query()->whereKey($d->rectifie_id)->update(['statut' => Deliberation::RECTIFIEE]);
             }
+            $auditeursConcernes = $resultats->map(fn ($r): int => (int) $r->inscriptionAnnuelle->auditeur_id)->unique()->values();
             $lignes = $scenario->resultatsUe()->where('acquise', true)->where('capitalisee', false)
                 ->with(['maquetteUe', 'mesure'])->get();
             $auditeurs = $resultats->mapWithKeys(fn ($r): array => [$r->inscription_annuelle_id => $r->inscriptionAnnuelle->auditeur_id]);
@@ -285,6 +337,10 @@ final class Deliberations
                 ]]);
             }
 
+            if ($d->rectifie_id !== null) {
+                $this->decapitaliser($d, $auditeursConcernes);
+            }
+
             DB::select('SELECT pg_advisory_xact_lock(?)', [crc32('numero_pv_'.$d->annee_academique)]);
             $rang = Deliberation::query()->where('annee_academique', $d->annee_academique)->whereNotNull('numero_pv')->count() + 1;
             $numero = sprintf('PVD-%s-%04d', $d->annee_academique, $rang);
@@ -294,11 +350,40 @@ final class Deliberations
             $d->forceFill(['statut' => Deliberation::ARRETEE, 'arretee_par' => $auteur->id, 'arretee_at' => now(), 'numero_pv' => $numero, 'pv_sha256' => $sceau])->save();
             if ($d->rectifie_id !== null) {
                 app(DocumentsOfficiels::class)->revoquerPourRectification($d->rectifiee, $d);
+                // Lot 17a : la rectification remplace aussi, pour ses UE, les délibérations qu'elle reprend.
+                $d->appuis()->where('statut', Deliberation::ARRETEE)->whereNotNull('a_rectifier_at')
+                    ->update(['a_rectifier_at' => null, 'a_rectifier_motif' => null]);
             }
+            // Lot 16a : le PV arrêté est archivé une fois ; tout téléchargement sert ce fichier.
+            app(PvDeliberation::class)->archiver($d, $auteur);
             $this->journal($d, $auteur, 'deliberation_arretee', 'Délibération arrêtée', ['numero_pv' => $numero, 'resultats' => $resultats->count(), 'sceau' => $sceau]);
 
             return $numero;
         });
+    }
+
+    /**
+     * Après une rectification (lot 18) : l'UE qu'un redoublant avait « capitalisée » une année suivante,
+     * et dont l'acquis vient d'être retiré, redevient une UE à suivre. Il retrouve les listes de notes.
+     *
+     * @param  Collection<int, int>  $auditeurs
+     */
+    private function decapitaliser(Deliberation $d, Collection $auditeurs): void
+    {
+        $lignes = InscriptionPedagogique::query()->where('statut', InscriptionPedagogique::CAPITALISEE)
+            ->whereHas('inscriptionAnnuelle', fn ($q) => $q->whereIn('auditeur_id', $auditeurs)->where('niveau', $d->niveau)->where('annee_academique', '>', $d->annee_academique))
+            ->with(['inscriptionAnnuelle:id,auditeur_id,annee_academique,niveau', 'maquetteUe:id,unite_enseignement_id'])->get();
+        if ($lignes->isEmpty()) {
+            return;
+        }
+        $acquis = AcquisUe::query()->whereIn('auditeur_id', $auditeurs)->where('niveau', $d->niveau)->get(['auditeur_id', 'unite_enseignement_id', 'annee_academique']);
+        foreach ($lignes as $ip) {
+            $reste = $acquis->contains(fn (AcquisUe $a): bool => $a->auditeur_id === $ip->inscriptionAnnuelle->auditeur_id
+                && $a->unite_enseignement_id === $ip->maquetteUe->unite_enseignement_id && $a->annee_academique < $ip->inscriptionAnnuelle->annee_academique);
+            if (! $reste) {
+                $ip->forceFill(['statut' => InscriptionPedagogique::INSCRIT, 'motif' => null])->save();
+            }
+        }
     }
 
     /** @return list<string> noms des signataires attendus qui n'ont pas signé */
@@ -352,11 +437,15 @@ final class Deliberations
         $this->journal($d, $auteur, 'signature_constatee', 'Signature constatée sur le PV papier', ['membre' => $membre->libelle()]);
     }
 
-    public function publier(Deliberation $d, User $auteur): CarbonImmutable
+    /**
+     * @param  ?string  $scan  chemin local du scan du PV signé (PDF) ; obligatoire si une signature a été constatée sur papier (lot 16a)
+     */
+    public function publier(Deliberation $d, User $auteur, ?string $scan = null): CarbonImmutable
     {
         abort_unless($auteur->can(PermissionsLmd::DELIBERATION_PUBLIER), 403);
+        $contenu = $scan === null ? null : $this->scanSigne($scan);
 
-        return DB::transaction(function () use ($d, $auteur): CarbonImmutable {
+        return DB::transaction(function () use ($d, $auteur, $contenu): CarbonImmutable {
             $d = Deliberation::query()->lockForUpdate()->findOrFail($d->id);
             if ($d->statut !== Deliberation::ARRETEE) {
                 throw new InvalidArgumentException('Seule une délibération arrêtée se publie.');
@@ -368,13 +457,46 @@ final class Deliberations
             if ($manquantes !== []) {
                 throw new InvalidArgumentException('PV non signé par : '.implode(', ', $manquantes).'.');
             }
+            if ($contenu === null && self::signaturePapier($d)) {
+                throw new InvalidArgumentException('Une signature a été constatée sur papier : joignez le scan du PV signé (PDF).');
+            }
+            $piece = [];
+            if ($contenu !== null) {
+                $chemin = DocumentsOfficiels::DOSSIER.'/pv-signes/'.Str::ulid().'.pdf';
+                if (! Storage::disk(CandidatureObjectStorage::DISK)->put($chemin, $contenu)) {
+                    throw new InvalidArgumentException('Le scan du PV signé n\'a pas pu être enregistré : réessayez dans quelques minutes.');
+                }
+                $piece = ['pv_signe_chemin' => $chemin, 'pv_signe_sha256' => hash('sha256', $contenu)];
+            }
             $delai = (int) (RegleEvaluation::pourAnnee($d->annee_academique)->jury['delai_requetes_jours'] ?? 10);
             $limite = CarbonImmutable::now('Africa/Douala')->startOfDay()->addDays($delai);
-            $d->forceFill(['publiee_at' => now(), 'publiee_par' => $auteur->id, 'requetes_jusqu_au' => $limite->toDateString()])->save();
-            $this->journal($d, $auteur, 'deliberation_publiee', 'Résultats publiés', ['requetes_jusqu_au' => $limite->toDateString()]);
+            $d->forceFill(['publiee_at' => now(), 'publiee_par' => $auteur->id, 'requetes_jusqu_au' => $limite->toDateString(), ...$piece])->save();
+            $this->journal($d, $auteur, 'deliberation_publiee', 'Résultats publiés', array_filter([
+                'requetes_jusqu_au' => $limite->toDateString(), 'pv_signe_sha256' => $piece['pv_signe_sha256'] ?? null,
+            ]));
 
             return $limite;
         });
+    }
+
+    /** Une signature du PV a-t-elle été constatée sur papier ? Le scan du PV signé est alors exigé à la publication. */
+    public static function signaturePapier(Deliberation $d): bool
+    {
+        return $d->participations()->whereNotNull('signature_constatee_par')->exists();
+    }
+
+    /** @throws InvalidArgumentException fichier illisible, trop lourd ou qui n'est pas un PDF */
+    private function scanSigne(string $chemin): string
+    {
+        $contenu = is_file($chemin) ? file_get_contents($chemin) : false;
+        if ($contenu === false || ! str_starts_with($contenu, '%PDF')) {
+            throw new InvalidArgumentException('Le scan du PV signé doit être un fichier PDF.');
+        }
+        if (strlen($contenu) > self::SCAN_MAX_OCTETS) {
+            throw new InvalidArgumentException('Le scan du PV signé dépasse 10 Mo.');
+        }
+
+        return $contenu;
     }
 
     /** Rectification (D35, D37) : nouvelle délibération liée, même jury, mesures du scénario retenu. */
@@ -390,9 +512,14 @@ final class Deliberations
         if (Deliberation::query()->where('rectifie_id', $d->id)->exists()) {
             throw new InvalidArgumentException('Une rectification de cette délibération est déjà en cours.');
         }
+        // Lot 17a : une délibération arrêtée reprend ses UE acquises ; la correction passe par celle-là.
+        $dependante = $d->dependantes()->where('statut', Deliberation::ARRETEE)->orderByDesc('arretee_at')->first();
+        if ($dependante !== null) {
+            throw new InvalidArgumentException('La délibération '.$dependante->numero_pv.' ('.$dependante->libelle().') est arrêtée et reprend ces résultats : la correction passe par sa rectification.');
+        }
 
         return DB::transaction(function () use ($d, $motif, $acte, $auteur): Deliberation {
-            $nouvelle = Deliberation::query()->create($d->only(['annee_academique', 'niveau', 'parcours_id', 'session', 'jury_id']));
+            $nouvelle = Deliberation::query()->create($d->only(['annee_academique', 'niveau', 'parcours_id', 'session', 'jury_id', 'semestre', 'admis_seulement']));
             $nouvelle->forceFill(['rectifie_id' => $d->id, 'motif_rectification' => mb_substr(trim($motif), 0, 500),
                 'acte_rectificatif' => mb_substr(trim($acte), 0, 120), 'creee_par' => $auteur->id])->save();
             $scenario = Scenario::query()->create(['deliberation_id' => $nouvelle->id, 'libelle' => 'Rectification de '.$d->numero_pv]);
@@ -485,7 +612,8 @@ final class Deliberations
     private function parametresCasParticulier(array $p, Deliberation $d): array
     {
         $inscription = CalculScenario::population($d)->whereKey((int) ($p['inscription_annuelle_id'] ?? 0))->first();
-        $ue = $inscription?->inscriptionsPedagogiques()->where('maquette_ue_id', (int) ($p['maquette_ue_id'] ?? 0))->exists();
+        $ue = $inscription !== null && CalculScenario::dansLaPortee($inscription->inscriptionsPedagogiques()->getQuery(), $d)
+            ->where('maquette_ue_id', (int) ($p['maquette_ue_id'] ?? 0))->exists();
         if ($inscription === null || ! $ue) {
             throw new InvalidArgumentException('Auditeur ou UE hors de la délibération.');
         }

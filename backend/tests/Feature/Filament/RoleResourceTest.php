@@ -158,6 +158,7 @@ it('round-trips levels through permissions without drift', function (): void {
         'lmd' => ModulePermissionMap::LEVEL_NONE,
         'bibliotheque' => ModulePermissionMap::LEVEL_NONE,
         'administration' => ModulePermissionMap::LEVEL_NONE,
+        'archives' => ModulePermissionMap::LEVEL_NONE,
     ];
 
     $permissions = ModulePermissionMap::toPermissions($levels, ['candidature.accept']);
@@ -304,13 +305,14 @@ it('fait l\'aller-retour des actions autonomes sans dérive', function (): void 
         'lmd' => ModulePermissionMap::LEVEL_NONE,
         'bibliotheque' => ModulePermissionMap::LEVEL_NONE,
         'administration' => ModulePermissionMap::LEVEL_NONE,
+        'archives' => ModulePermissionMap::LEVEL_NONE,
     ];
     $permissions = ModulePermissionMap::toPermissions($levels, ['document.contribute']);
 
     expect(ModulePermissionMap::toLevels($permissions))->toBe($levels)
         ->and(RoleResource::sensitiveActionsByModule($permissions)['bibliotheque'])->toBe([])
         ->and(RoleResource::standaloneActionsByModule($permissions))->toBe(['lmd' => [], 'bibliotheque' => ['document.contribute'], 'administration' => []])
-        ->and(ModulePermissionMap::standaloneActions())->toBe(['lmd.notes_enseignant', 'lmd.jury_signer', 'lmd.requetes_valider', 'lmd.anonymat_gerer', 'lmd.anonymat_saisir', 'lmd.calendrier_signer', 'lmd.actes_signer', 'lmd.programmation_repondre', 'lmd.pointage_emarger', 'lmd.dossier_paie', 'lmd.paie_viser', 'lmd.paie_payer', 'lmd.controle_gestion', 'document.contribute', 'supervision.consulter', 'supervision.traiter']);
+        ->and(ModulePermissionMap::standaloneActions())->toBe(['lmd.notes_enseignant', 'lmd.point_focal', 'lmd.jury_signer', 'lmd.requetes_valider', 'lmd.anonymat_gerer', 'lmd.anonymat_saisir', 'lmd.calendrier_signer', 'lmd.actes_signer', 'lmd.programmation_repondre', 'lmd.pointage_emarger', 'lmd.dossier_paie', 'lmd.paie_viser', 'lmd.paie_payer', 'lmd.controle_gestion', 'document.contribute', 'supervision.consulter', 'supervision.traiter']);
 });
 
 it('range les nouvelles actions de la bibliothèque parmi ses actions sensibles', function (): void {

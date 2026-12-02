@@ -75,7 +75,8 @@ final class RolePermissionSeeder extends Seeder
             'admin' => [
                 'label' => 'Administrateur',
                 'description' => 'Comptes, rôles, campagnes, réglages et exports.',
-                'modules' => ['site' => $manage, 'admissions' => $manage, 'administration' => $manage, 'bibliotheque' => $manage, 'scolarite' => $manage, 'lmd' => $manage],
+                // Scolarité en lecture depuis le 15/11/2026 : le service financier seul enregistre les versements.
+                'modules' => ['site' => $manage, 'admissions' => $manage, 'administration' => $manage, 'bibliotheque' => $manage, 'scolarite' => $read, 'lmd' => $manage],
                 'sensitive' => [
                     'candidature.export_csv',
                     'candidature.mark_depot_physique',
@@ -86,19 +87,32 @@ final class RolePermissionSeeder extends Seeder
                     'campagne.download_resultats',
                     'campagne.export_retenus',
                     'candidature.matricules_moodle',
+                    'candidature.ecampus_mot_de_passe',
+                    'scolarite.suspension',
+                    'scolarite.lettre_acces',
+                    // Remplacer un bordereau joint (24/11/2026) : réservé à l'administration.
+                    'scolarite.justificatif_remplacer',
                     'candidature.ajouter_retenu',
+                    'candidature.dossier_corriger',
                     'candidature.lettres_signees',
                     'candidature.espace_candidat',
                     'scolarite.export',
+                    'finances.consulter',
+                    'finances.rubriques_gerer',
                     'scolarite.versement_annuler',
+                    'scolarite.versement_confirmer',
                     'scolarite.remise',
                     'scolarite.bareme',
                     'scolarite.promotion',
                     'scolarite.statut',
                     'scolarite.messages',
+                    'scolarite.deblocage',
+                    'scolarite.deblocage_exceptionnel',
+                    'scolarite.etiquettes',
                     'lmd.maquette_valider',
                     'lmd.regles',
-                    'lmd.parcours_changer',
+                    // Changer la spécialité (27/11/2026) : réservé à l'administration.
+                    'lmd.specialite_changer',
                     'lmd.notes_verrouiller',
                     'lmd.notes_rouvrir',
                     'lmd.derogation_rattrapage',
@@ -167,22 +181,26 @@ final class RolePermissionSeeder extends Seeder
              * 2026_10_19_200000_library_admin_roles (vérifié par
              * LibraryAdminRolesMigrationTest).
              */
-            // Scolarité (spec module 4) : l'agent enregistre l'argent, le responsable
-            // corrige et accorde. Aucun des deux n'ouvre les dossiers ni ne voit
-            // les mots de passe FOAD.
+            // Scolarité (spec module 4) : depuis le 15/11/2026, le service financier
+            // enregistre l'argent (gestion du module) et la scolarité est en lecture ;
+            // le responsable corrige et accorde. Aucun des deux n'ouvre les dossiers ;
+            // depuis le 13/11/2026, tous deux téléchargent la lettre d'accès FOAD d'un
+            // auditeur soldé, un dossier à la fois, et en renvoient les accès
+            // (scolarite.lettre_acces). Tous deux posent les étiquettes des auditeurs
+            // (scolarite.etiquettes, 30/11/2026).
             'scolarite_agent' => [
                 'label' => 'Agent de scolarité',
-                'description' => 'Consultation des auditeurs, enregistrement des versements et export de la situation financière ; préparation des maquettes et inscriptions pédagogiques.',
-                'modules' => ['scolarite' => $manage, 'lmd' => $manage],
-                'sensitive' => ['scolarite.export'],
+                'description' => 'Consultation des auditeurs et export de la situation financière ; lettre d\'accès FOAD d\'un auditeur soldé et renvoi de ses accès ; préparation des maquettes et inscriptions pédagogiques.',
+                'modules' => ['scolarite' => $read, 'lmd' => $manage],
+                'sensitive' => ['scolarite.export', 'scolarite.lettre_acces', 'scolarite.etiquettes', 'scolarite.deblocage', 'scolarite.versement_confirmer'],
             ],
             'scolarite_responsable' => [
                 'label' => 'Responsable de scolarité',
-                'description' => 'Droits de l\'agent, plus l\'annulation des versements, les remises, les barèmes, les réglages de promotion, le statut des auditeurs, les messages, la validation des maquettes, les règles d\'évaluation et les changements de parcours.',
-                'modules' => ['scolarite' => $manage, 'lmd' => $manage],
-                'sensitive' => ['scolarite.export', 'scolarite.versement_annuler', 'scolarite.remise', 'scolarite.bareme', 'supervision.consulter',
-                    'scolarite.promotion', 'scolarite.statut', 'scolarite.messages',
-                    'lmd.maquette_valider', 'lmd.regles', 'lmd.parcours_changer',
+                'description' => 'Droits de l\'agent, plus les remises, les barèmes, les réglages de promotion, le statut des auditeurs, les messages, la validation des maquettes et les règles d\'évaluation ; annuler un versement revient à un administrateur.',
+                'modules' => ['scolarite' => $read, 'lmd' => $manage],
+                'sensitive' => ['scolarite.export', 'finances.consulter', 'scolarite.lettre_acces', 'scolarite.etiquettes', 'scolarite.versement_confirmer', 'scolarite.remise', 'scolarite.bareme', 'supervision.consulter',
+                    'scolarite.promotion', 'scolarite.statut', 'scolarite.messages', 'scolarite.deblocage', 'scolarite.deblocage_exceptionnel',
+                    'lmd.maquette_valider', 'lmd.regles',
                     'lmd.notes_verrouiller', 'lmd.notes_rouvrir', 'lmd.derogation_rattrapage',
                     'lmd.deliberation_arreter', 'lmd.deliberation_publier', 'lmd.jury_signer',
                     'lmd.documents_revoquer', 'lmd.documents_lever', 'lmd.requetes_coter', 'lmd.requetes_jury',
@@ -193,6 +211,12 @@ final class RolePermissionSeeder extends Seeder
                 'description' => 'Saisie du contrôle continu et de l\'assiduité des ECUE qui lui sont attribués.',
                 'modules' => [],
                 'sensitive' => ['lmd.notes_enseignant', 'lmd.programmation_repondre', 'lmd.pointage_emarger'],
+            ],
+            'point_focal' => [
+                'label' => 'Point focal de classe',
+                'description' => 'Assiduité et contrôle continu des cours de sa classe ; liste de ses auditeurs en lecture seule.',
+                'modules' => [],
+                'sensitive' => ['lmd.point_focal'],
             ],
             'membre_jury' => [
                 'label' => 'Membre de jury',
@@ -220,9 +244,9 @@ final class RolePermissionSeeder extends Seeder
             ],
             'service_financier' => [
                 'label' => 'Service administratif et financier',
-                'description' => 'Dossiers de paie des enseignants : NIU, banque et compte de virement.',
+                'description' => 'Encaissement des versements de scolarité et émission de leurs reçus ; dossiers de paie des enseignants : NIU, banque et compte de virement.',
                 'modules' => ['scolarite' => $manage],
-                'sensitive' => ['lmd.dossier_paie', 'scolarite.recu_emettre', 'lmd.paie_payer', 'lmd.controle_gestion'],
+                'sensitive' => ['lmd.dossier_paie', 'scolarite.recu_emettre', 'lmd.paie_payer', 'lmd.controle_gestion', 'finances.consulter', 'scolarite.export', 'scolarite.versement_corriger'],
             ],
             'chef_structure' => [
                 'label' => 'Chef de la structure',
@@ -261,6 +285,33 @@ final class RolePermissionSeeder extends Seeder
                 'sensitive' => ['candidature.mark_paid'],
             ],
         ];
+
+        // Archives ACMA (lot 15d, spec du lot 15, §7.10) : consultation pour l'administration et la scolarité ;
+        // compléments et arbitrages pour l'administrateur et le responsable de scolarité (super_admin les a tous).
+        foreach (['super_admin', 'admin', 'scolarite_agent', 'scolarite_responsable'] as $name) {
+            $roles[$name]['modules']['archives'] = $read;
+        }
+        foreach (['admin', 'scolarite_responsable'] as $name) {
+            $roles[$name]['sensitive'] = [...$roles[$name]['sensitive'], 'archives.completer', 'archives.rapprocher'];
+        }
+        // Relevés et profils académiques (01/12/2026) : l'administrateur par défaut (super_admin les a toutes) ; il peut
+        // accorder ce droit à la scolarité depuis l'écran des rôles.
+        $roles['admin']['sensitive'] = [...$roles['admin']['sensitive'], 'lmd.releves_profils_delivrer'];
+        // Réinscription des anciens (lot 15j, 16/11/2026) : promotions antérieures, au responsable de scolarité et à
+        // l'administrateur (super_admin les a toutes).
+        foreach (['admin', 'scolarite_responsable'] as $name) {
+            $roles[$name]['sensitive'] = [...$roles[$name]['sensitive'], 'scolarite.promotion_anterieure', 'scolarite.inscrire_ancien', 'scolarite.derogation_m2'];
+        }
+
+        // Inscrire (lot 22, 23/11/2026) : réinscription et passage en groupe, à l'administration et à la scolarité.
+        foreach (['admin', 'scolarite_responsable', 'scolarite_agent'] as $name) {
+            $roles[$name]['sensitive'] = [...$roles[$name]['sensitive'], 'scolarite.inscrire'];
+        }
+
+        // Certificat de scolarité (lot 25, 23/11/2026) : délivré par la scolarité ou l'administration.
+        foreach (['admin', 'scolarite_responsable', 'scolarite_agent'] as $name) {
+            $roles[$name]['sensitive'] = [...$roles[$name]['sensitive'], 'lmd.certificat_delivrer'];
+        }
 
         foreach ($roles as $name => $definition) {
             $role = Role::findOrCreate($name, 'web');

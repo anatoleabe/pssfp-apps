@@ -10,6 +10,7 @@ use App\Models\Deliberation;
 use App\Models\DocumentDelivre;
 use App\Models\ResultatAnnuel;
 use App\Services\Lmd\DocumentsOfficiels;
+use App\Services\Lmd\NumerotationSemestres;
 use App\Services\Lmd\ResultatsAuditeur;
 use App\Services\Scolarite\DossierAuditeurConnecte;
 use Illuminate\Http\JsonResponse;
@@ -40,7 +41,8 @@ final class ResultatsController extends Controller
             return $this->absent();
         }
 
-        $certificat = $this->documents->indisponibilite(DocumentDelivre::CERTIFICAT, $auditeur, null);
+        // Spec lot 25 : le certificat est délivré par la scolarité ; l'auditeur ne retrouve que celui qui l'a été.
+        $certificat = $this->documents->certificatDelivre($auditeur) === null ? self::CERTIFICAT_SUR_DEMANDE : null;
 
         return response()->json(['data' => [
             'resultats' => $this->resultats->publies($auditeur)->map(fn (ResultatAnnuel $r): array => [
@@ -49,6 +51,9 @@ final class ResultatsController extends Controller
                 'niveau' => $r->inscriptionAnnuelle->niveau,
                 'parcours' => $r->inscriptionAnnuelle->parcours?->libelle,
                 'session' => $r->deliberation->session,
+                // Délibération de semestre (lot 17a) : numéro affiché selon la promotion, null pour l'année.
+                'semestre' => $r->deliberation->semestre === null ? null
+                    : NumerotationSemestres::numero($r->deliberation->semestre, NumerotationSemestres::promotionDeAuditeur($auditeur)),
                 'publie_le' => $r->deliberation->publiee_at?->timezone('Africa/Douala')->toDateString(),
                 'requetes_jusqu_au' => $r->deliberation->requetes_jusqu_au?->toDateString(),
                 'decision' => $r->decision,
@@ -58,7 +63,7 @@ final class ResultatsController extends Controller
                 'mention' => $r->mention,
                 'ues' => $this->resultats->ues($r),
                 'documents' => [
-                    'releve_notes' => null,
+                    'releve_notes' => $this->documents->indisponibilite(DocumentDelivre::RELEVE, $auditeur, $r->deliberation),
                     'attestation_reussite' => $this->documents->indisponibilite(DocumentDelivre::ATTESTATION, $auditeur, $r->deliberation),
                 ],
             ])->values()->all(),
@@ -67,6 +72,8 @@ final class ResultatsController extends Controller
     }
 
     /** PDF d'un document officiel : délivré à la première demande, puis toujours le même fichier. */
+    private const CERTIFICAT_SUR_DEMANDE = 'Le certificat de scolarité est délivré par la scolarité : faites-en la demande, il apparaîtra ici.';
+
     public function document(Request $request, string $type): HttpResponse|JsonResponse
     {
         $auditeur = $this->auditeur($request);
@@ -77,7 +84,9 @@ final class ResultatsController extends Controller
             : Deliberation::query()->where('uuid', (string) $request->query('deliberation'))->first();
 
         try {
-            $document = $this->documents->obtenir($type, $auditeur, $d);
+            $document = $type === DocumentDelivre::CERTIFICAT
+                ? ($this->documents->certificatDelivre($auditeur) ?? throw new InvalidArgumentException(self::CERTIFICAT_SUR_DEMANDE))
+                : $this->documents->obtenir($type, $auditeur, $d);
             $pdf = $this->documents->contenu($document);
         } catch (InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage(), 'code' => 'document_indisponible'], Response::HTTP_CONFLICT, self::SANS_CACHE);

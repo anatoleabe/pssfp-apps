@@ -106,14 +106,16 @@ final class ModulePermissionMap
                     'campagne.download_resultats' => 'Télécharger le communiqué des résultats et le PV du jury (listes nominatives)',
                     'campagne.export_retenus' => 'Télécharger les exports des retenus (données complètes, ACMA)',
                     'candidature.matricules_moodle' => 'Attribuer les matricules, créer les comptes sur eCampus, exporter les comptes Moodle, voir et envoyer le mot de passe Moodle d\'un auditeur',
+                    'candidature.ecampus_mot_de_passe' => 'Vérifier le compte eCampus d\'un auditeur, en réinitialiser le mot de passe à sa demande et ouvrir sa fiche sur eCampus',
                     'candidature.ajouter_retenu' => 'Ajouter un retenu depuis l\'admin, sans dossier déposé sur le portail de candidature, et corriger son téléphone',
+                    'candidature.dossier_corriger' => 'Corriger les informations personnelles d\'un dossier décidé, auditeur compris (identité, naissance, e-mail, adresse), et son téléphone de connexion, avec un motif ; eCampus suit (administrateurs)',
                     'candidature.lettres_signees' => 'Déposer, remplacer, consulter et retirer les lettres d\'admission signées des auditeurs',
                     'candidature.espace_candidat' => 'Donner un nouveau code de connexion à un candidat et voir son espace (lecture seule)',
                 ],
             ],
             'scolarite' => [
                 'label' => 'Scolarité',
-                'description' => 'Auditeurs, versements et situation financière. La gestion donne le droit d\'enregistrer un versement.',
+                'description' => 'Auditeurs, versements et situation financière. La gestion donne le droit d\'enregistrer un versement : elle revient au service financier seul (décision du 15/11/2026) ; la scolarité et l\'administrateur sont en lecture avec leurs actions sensibles.',
                 'read' => [
                     'view_any_auditeur', 'view_auditeur',
                 ],
@@ -123,13 +125,27 @@ final class ModulePermissionMap
                 'sensitive_description' => 'À cocher explicitement : enregistrer un versement n\'emporte pas le droit de l\'annuler.',
                 'sensitive' => [
                     'scolarite.export' => 'Exporter la situation financière des auditeurs',
-                    'scolarite.versement_annuler' => 'Annuler un versement',
+                    'finances.consulter' => 'Consulter l\'espace Finances : listes des versements et des reçus (service financier, responsable de scolarité, administrateurs)',
+                    'finances.rubriques_gerer' => 'Modifier les rubriques de frais des reçus (libellé, code d\'imputation, montant, ordre) et le compte de scolarité de chaque promotion (administrateurs)',
+                    'scolarite.versement_annuler' => 'Annuler un versement ou un reçu ; décider les demandes de correction et de réémission du service financier (administrateurs, règle du 25/11/2026)',
+                    'scolarite.versement_corriger' => 'Demander la correction ou l\'annulation d\'un versement (service financier) : décidée par un titulaire de l\'annulation, jamais par le demandeur',
+                    'scolarite.justificatif_remplacer' => 'Remplacer le bordereau joint à un versement (administrateur) : l\'ancien fichier est conservé, la confirmation reste valable',
+                    'scolarite.versement_confirmer' => 'Confirmer un versement sur présentation du reçu bancaire original (scolarité) : scan du bordereau et attestation, jamais un versement que l\'on a saisi',
                     'scolarite.recu_emettre' => 'Émettre les reçus des versements et passer leurs écritures d\'annulation (service financier)',
                     'scolarite.remise' => 'Accorder une remise',
                     'scolarite.bareme' => 'Modifier les barèmes',
                     'scolarite.promotion' => 'Modifier les réglages d\'une promotion (lettres, rentrée, consignes)',
-                    'scolarite.statut' => 'Changer le statut d\'un auditeur (suspendu, abandon, exclu, diplômé)',
+                    'scolarite.promotion_anterieure' => 'Créer une promotion antérieure (rattachement d\'un ancien auditeur réinscrit depuis l\'archive ACMA)',
+                    'scolarite.derogation_m2' => 'Accorder, à la réinscription d\'un ancien, une dérogation au M1 admis pour l\'inscrire en M2 (avec sa pièce)',
+                    'scolarite.inscrire' => 'Réinscrire un auditeur dans l\'année en cours depuis sa fiche et lancer le passage en groupe du M1 au M2 (administration et scolarité)',
+                    'scolarite.inscrire_ancien' => 'Réinscrire un ancien auditeur depuis son dossier d\'archive ACMA dans l\'année en cours (matricule ACMA conservé), dérogation M2 comprise',
+                    'scolarite.statut' => 'Changer le statut d\'un auditeur (abandon, exclu, diplômé, retour à actif)',
+                    'scolarite.suspension' => 'Suspendre un auditeur pour l\'année en cours sur sa demande écrite (jointe), et lever la suspension : compte eCampus suspendu, reste de l\'année non réclamé (administrateurs)',
                     'scolarite.messages' => 'Envoyer un message aux auditeurs (relance des impayés)',
+                    'scolarite.lettre_acces' => 'Télécharger depuis sa fiche la lettre d\'accès FOAD (avec le mot de passe) d\'un auditeur dont l\'inscription est soldée ; lui renvoyer le SMS et l\'e-mail des accès, ou un nouveau lien vers sa lettre',
+                    'scolarite.deblocage' => 'Débloquer l\'accès à eCampus avant paiement sur un virement annoncé, et le prolonger une fois de 30 jours au plus ; enregistrer les engagements de prise en charge des organismes, y rattacher des auditeurs et relancer l\'organisme',
+                    'scolarite.deblocage_exceptionnel' => 'Accorder un moratoire ou une dérogation (accès avant paiement), prolonger et révoquer tout déblocage, prolonger un engagement de prise en charge',
+                    'scolarite.etiquettes' => 'Poser et retirer des étiquettes sur les auditeurs ; créer, renommer et supprimer les étiquettes',
                 ],
             ],
             'lmd' => [
@@ -157,16 +173,19 @@ final class ModulePermissionMap
                 'sensitive' => [
                     'lmd.maquette_valider' => 'Valider ou rouvrir une maquette',
                     'lmd.regles' => 'Modifier les règles d\'évaluation de l\'année',
-                    'lmd.parcours_changer' => 'Changer le parcours (option) d\'un auditeur',
+                    'lmd.specialite_changer' => 'Changer la spécialité d\'un auditeur, avec un motif ; en Master 2, son parcours suit et ses UE sont refaites (administrateurs)',
                     'lmd.notes_verrouiller' => 'Ouvrir et verrouiller les étapes de saisie des notes',
                     'lmd.notes_rouvrir' => 'Rouvrir une étape de saisie verrouillée (avec motif)',
                     'lmd.derogation_rattrapage' => 'Accorder une dérogation pour le rattrapage',
                     'lmd.notes_enseignant' => 'Saisir le contrôle continu et l\'assiduité de ses ECUE (enseignant)',
+                    'lmd.point_focal' => 'Tenir l\'assiduité et le contrôle continu des cours de ses classes, voir la liste de ses auditeurs (point focal)',
                     'lmd.deliberation_arreter' => 'Arrêter et rectifier une délibération (résultats figés, PV numéroté)',
                     'lmd.deliberation_publier' => 'Publier les résultats d\'une délibération',
                     'lmd.jury_signer' => 'Consulter les délibérations de ses jurys et signer leur PV (membre de jury)',
                     'lmd.documents_revoquer' => 'Révoquer un document officiel délivré (relevé, attestation, certificat)',
+                    'lmd.certificat_delivrer' => 'Délivrer les documents administratifs d\'un auditeur depuis sa fiche : certificat de scolarité, attestation de recherche, lettre de stage',
                     'lmd.documents_lever' => 'Lever la restriction « en règle » sur les documents d\'un auditeur',
+                    'lmd.releves_profils_delivrer' => 'Délivrer les relevés de notes et les profils académiques (plateforme et archive ACMA) : l\'administrateur par défaut, à accorder à la scolarité au besoin',
                     'lmd.requetes_coter' => 'Coter les requêtes, les déclarer irrecevables',
                     'lmd.requetes_jury' => 'Tenir les séances du jury des requêtes (mentions, clôture du PV)',
                     'lmd.requetes_valider' => 'Valider définitivement les PV de requêtes (chef de la commission)',
@@ -185,7 +204,7 @@ final class ModulePermissionMap
                     'lmd.paie_payer' => 'Prendre en charge et payer les états de paie des enseignants (service financier)',
                     'lmd.controle_gestion' => 'Consulter le contrôle de gestion : coûts par UE et par parcours, tableau de bord mensuel, dossiers en retard',
                 ],
-                'standalone' => ['lmd.notes_enseignant', 'lmd.jury_signer', 'lmd.requetes_valider', 'lmd.anonymat_gerer', 'lmd.anonymat_saisir', 'lmd.calendrier_signer', 'lmd.actes_signer', 'lmd.programmation_repondre', 'lmd.pointage_emarger', 'lmd.dossier_paie', 'lmd.paie_viser', 'lmd.paie_payer', 'lmd.controle_gestion'],
+                'standalone' => ['lmd.notes_enseignant', 'lmd.point_focal', 'lmd.jury_signer', 'lmd.requetes_valider', 'lmd.anonymat_gerer', 'lmd.anonymat_saisir', 'lmd.calendrier_signer', 'lmd.actes_signer', 'lmd.programmation_repondre', 'lmd.pointage_emarger', 'lmd.dossier_paie', 'lmd.paie_viser', 'lmd.paie_payer', 'lmd.controle_gestion'],
             ],
             'bibliotheque' => [
                 'label' => 'Bibliothèque',
@@ -227,6 +246,20 @@ final class ModulePermissionMap
                 ],
                 // Le contrôle interne s'ouvre sans autre droit d'administration (responsable de scolarité).
                 'standalone' => ['supervision.consulter', 'supervision.traiter'],
+            ],
+            // Lot 15d (spec du lot 15, §7.10 ; ADR-0014) : archive d'ACMA, consultée par l'administration seule.
+            'archives' => [
+                'label' => 'Archives ACMA',
+                'description' => 'Menu « Scolarité > Archives ACMA » : dossiers des anciens auditeurs repris d\'ACMA (identité, années, notes, paiements, soutenances), en lecture seule.',
+                'read' => [
+                    'archives.consulter',
+                ],
+                'manage' => [],
+                'sensitive_description' => 'L\'archive ne se modifie jamais : on la complète d\'après une pièce (dossier papier, PV signé), et on arbitre son lien avec un auditeur de la plateforme.',
+                'sensitive' => [
+                    'archives.completer' => 'Compléter un dossier d\'archive : date de naissance d\'après le dossier papier, décision transcrite d\'un PV signé, note retenue en cas de conflit',
+                    'archives.rapprocher' => 'Arbitrer le rapprochement d\'un dossier d\'archive avec un auditeur de la plateforme (lier, ne pas lier, écarter) et télécharger la liste des cas à arbitrer',
+                ],
             ],
         ];
     }
@@ -351,7 +384,8 @@ final class ModulePermissionMap
 
         foreach (self::modules() as $key => $module) {
             $hasRead = self::containsAll($permissions, $module['read']);
-            $hasManage = $hasRead && self::containsAll($permissions, $module['manage']);
+            // Un module sans permission de gestion (archives ACMA, en lecture seule) ne s'affiche jamais « Gestion ».
+            $hasManage = $hasRead && $module['manage'] !== [] && self::containsAll($permissions, $module['manage']);
 
             // Toute permission de lecture ou de gestion ouvre le module
             // (ModuleAccess) : l'écran ne doit jamais l'afficher « Aucun

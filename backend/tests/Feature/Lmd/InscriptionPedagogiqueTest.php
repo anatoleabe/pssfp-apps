@@ -2,22 +2,23 @@
 
 declare(strict_types=1);
 
+use App\Models\AcquisUe;
 use App\Models\Auditeur;
 use App\Models\BaremeScolarite;
 use App\Models\InscriptionAnnuelle;
 use App\Models\InscriptionPedagogique;
 use App\Models\Maquette;
-use App\Models\Parcours;
+use App\Models\MaquetteUe;
 use App\Models\User;
 use App\Services\Lmd\ImportMaquettes;
 use App\Services\Lmd\InscriptionsPedagogiques;
+use App\Services\Lmd\SaisieNotes;
 use App\Services\Lmd\ValidationMaquette;
 use Database\Seeders\DepartementsCamerounSeeder;
 use Database\Seeders\PaysSeeder;
 use Database\Seeders\RegionsCamerounSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Support\Str;
-use Symfony\Component\HttpKernel\Exception\HttpException;
 
 uses()->group('lmd');
 
@@ -88,26 +89,6 @@ it('inscrit les auditeurs de l\'année à la validation de la maquette de leur p
         ->and($b->inscriptionsPedagogiques()->count())->toBe(0);
 });
 
-it('change le parcours avec un motif et la permission, et refait l\'inscription pédagogique', function (): void {
-    ($this->valider)('FFCP');
-    ($this->valider)('GTFP');
-    $inscription = inscriptionLmd('M2', 'Fiscalité, Finance et Comptabilité Publique');
-    app(InscriptionsPedagogiques::class)->inscrire($inscription);
-    $gtfp = Parcours::query()->where('code', 'GTFP')->firstOrFail();
-    $agent = tap(User::factory()->create(['email' => 'ag-'.Str::random(5).'@pssfp.local']), fn (User $u) => $u->assignRole('scolarite_agent'));
-
-    expect(fn () => app(InscriptionsPedagogiques::class)->changerParcours($inscription, $gtfp, $agent, 'Demande de l\'auditeur'))
-        ->toThrow(HttpException::class);
-    expect(fn () => app(InscriptionsPedagogiques::class)->changerParcours($inscription, Parcours::query()->where('code', 'TC')->firstOrFail(), $this->responsable, 'Demande de l\'auditeur'))
-        ->toThrow(InvalidArgumentException::class, 'niveau');
-
-    $r = app(InscriptionsPedagogiques::class)->changerParcours($inscription, $gtfp, $this->responsable, 'Demande écrite de l\'auditeur du 7/11');
-
-    expect($r['parcours'])->toBe('GTFP')->and($r['ues'])->toBe(5)
-        ->and($inscription->refresh()->parcours->code)->toBe('GTFP')
-        ->and($inscription->inscriptionsPedagogiques()->count())->toBe(5);
-});
-
 it('rend compte par matricules seulement en essai à blanc de la commande', function (): void {
     ($this->valider)('TC');
     inscriptionLmd('M1');
@@ -120,4 +101,20 @@ it('rend compte par matricules seulement en essai à blanc de la commande', func
     expect(InscriptionPedagogique::query()->count())->toBe(0);
 
     $this->artisan('lmd:inscrire --appliquer')->expectsOutputToContain('inscriptions faites : 1 (6 UE)')->assertSuccessful();
+});
+
+it('pose « capitalisée » l\'UE qu\'un redoublant a acquise une année antérieure, et la sort de la liste de saisie', function (): void {
+    ($this->valider)('TC');
+    $inscription = inscriptionLmd('M1');
+    $ue = MaquetteUe::query()->whereHas('maquette.parcours', fn ($q) => $q->where('code', 'TC'))->with('ecues')->orderBy('id')->firstOrFail();
+    // Acquis de l'année précédente (2025-2026) sur la même UE du catalogue ; un acquis de M2 ne compte pas.
+    AcquisUe::query()->create(['auditeur_id' => $inscription->auditeur_id, 'unite_enseignement_id' => $ue->unite_enseignement_id, 'maquette_ue_id' => $ue->id,
+        'niveau' => 'M1', 'credits' => $ue->credits, 'note_retenue' => '13.000', 'annee_academique' => '2025-2026', 'session' => 'normale', 'origine' => 'reprise']);
+
+    app(InscriptionsPedagogiques::class)->inscrire($inscription);
+
+    $statuts = $inscription->inscriptionsPedagogiques()->pluck('statut', 'maquette_ue_id');
+    expect($statuts[$ue->id])->toBe(InscriptionPedagogique::CAPITALISEE)
+        ->and($statuts->filter(fn (string $s): bool => $s === InscriptionPedagogique::INSCRIT)->count())->toBe(5)
+        ->and(app(SaisieNotes::class)->inscrits($ue->ecues->first()))->toHaveCount(0);
 });

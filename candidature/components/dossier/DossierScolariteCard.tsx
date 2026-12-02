@@ -32,6 +32,8 @@ function Palier({ palier }: { palier: ScolaritePalier }): JSX.Element {
       <p className="mt-2 flex flex-wrap gap-x-3 text-sm">
         {palier.solde ? (
           <span className="font-semibold text-emerald-800">{t('solde')}</span>
+        ) : (palier.a_confirmer ?? 0) > 0 && palier.reste === 0 ? (
+          <span className="font-semibold text-amber-800">{t('palierAConfirmer')}</span>
         ) : (
           <span className="text-[#3C3C3C]">
             {t.rich('resteMontant', {
@@ -54,6 +56,9 @@ function Palier({ palier }: { palier: ScolaritePalier }): JSX.Element {
 export function DossierScolariteCard({ scolarite }: DossierScolariteCardProps): JSX.Element {
   const t = useTranslations('dossier.scolarite');
   const locale = useLocale();
+  const avance = scolarite.avance ?? scolarite.trop_percu;
+  // Versements à confirmer par la scolarité sur le reçu bancaire (15/11/2026) : ils ne comptent pas encore pour l'accès.
+  const aConfirmer = scolarite.a_confirmer ?? 0;
 
   return (
     <section
@@ -70,6 +75,11 @@ export function DossierScolariteCard({ scolarite }: DossierScolariteCardProps): 
         <div className="rounded-pssfp-card bg-[#FAF7F2] p-4">
           <dt className="font-ui text-xs uppercase tracking-[0.14em] text-[#5C5C5C]">{t('verse')}</dt>
           <dd className="mt-1 text-xl font-bold tabular-nums text-[#4A2E67]">{formatFcfa(scolarite.verse, locale)}</dd>
+          {aConfirmer > 0 && (
+            <dd data-testid="scolarite-a-confirmer" className="mt-1 text-xs font-semibold text-amber-800">
+              {t('aConfirmer', { montant: formatFcfa(aConfirmer, locale) })}
+            </dd>
+          )}
         </div>
         <div className="rounded-pssfp-card bg-[#FAF7F2] p-4">
           <dt className="font-ui text-xs uppercase tracking-[0.14em] text-[#5C5C5C]">{t('reste')}</dt>
@@ -92,9 +102,13 @@ export function DossierScolariteCard({ scolarite }: DossierScolariteCardProps): 
       {(scolarite.remise ?? 0) > 0 && (
         <p className="mt-4 text-sm text-[#3C3C3C]">{t('remise', { montant: formatFcfa(scolarite.remise ?? 0, locale) })}</p>
       )}
-      {scolarite.trop_percu > 0 && (
-        <p className="mt-2 text-sm font-semibold text-amber-800">{t('tropPercu', { montant: formatFcfa(scolarite.trop_percu, locale) })}</p>
+      {/* Avance du compte (ADR-0013) ; `trop_percu` en est l'alias tant que l'API n'est pas à jour. */}
+      {avance > 0 && (
+        <p data-testid="scolarite-avance" className="mt-2 text-sm font-semibold text-amber-800">
+          {t('avance', { montant: formatFcfa(avance, locale) })}
+        </p>
       )}
+      {aConfirmer > 0 && <p className="mt-2 text-sm text-[#3C3C3C]">{t('aConfirmerConsigne')}</p>}
 
       <details className="mt-6 rounded-pssfp-card border border-[#F4EFFA] px-4 py-1">
         <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-[#4A2E67] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4A2E67] focus-visible:ring-offset-2">
@@ -112,6 +126,7 @@ export function DossierScolariteCard({ scolarite }: DossierScolariteCardProps): 
                   <th scope="col" className="py-2 pr-4 text-right">{t('colMontant')}</th>
                   <th scope="col" className="py-2 pr-4">{t('colMode')}</th>
                   <th scope="col" className="py-2 pr-4">{t('colReference')}</th>
+                  <th scope="col" className="py-2 pr-4">{t('colConfirmation')}</th>
                   <th scope="col" className="py-2">{t('colRecu')}</th>
                 </tr>
               </thead>
@@ -122,6 +137,17 @@ export function DossierScolariteCard({ scolarite }: DossierScolariteCardProps): 
                     <td className="py-2 pr-4 text-right tabular-nums">{formatFcfa(v.montant, locale)}</td>
                     <td className="py-2 pr-4">{t.has(`modes.${v.mode}`) ? t(`modes.${v.mode}`) : t('modes.autre')}</td>
                     <td className="py-2 pr-4 font-mono">{v.reference}</td>
+                    <td className="py-2 pr-4">
+                      {v.confirme_le ? (
+                        t('confirmeLe', { date: formatDateLong(v.confirme_le, locale) })
+                      ) : v.confirme_le === null && v.origine === 'reglement' ? (
+                        <span className="text-[#5C5C5C]">{t('confirmationEnCours')}</span>
+                      ) : v.confirme_le === null ? (
+                        <span className="font-semibold text-amber-800">{t('aPresenter')}</span>
+                      ) : (
+                        <span className="text-[#5C5C5C]">{t('recuEnAttente')}</span>
+                      )}
+                    </td>
                     <td className="py-2">
                       {v.recu ? (
                         <a
@@ -136,6 +162,19 @@ export function DossierScolariteCard({ scolarite }: DossierScolariteCardProps): 
                       ) : (
                         <span className="text-[#5C5C5C]">{t('recuEnAttente')}</span>
                       )}
+                      {v.remplace ? (
+                        <p className="mt-1 text-xs text-[#5C5C5C]" data-testid="recu-remplace">
+                          {v.remplace.annule_le
+                            ? t('remplaceRecu', { numero: v.remplace.numero, date: formatDateLong(v.remplace.annule_le, locale) })
+                            : t('remplaceRecuSansDate', { numero: v.remplace.numero })}{' '}
+                          <a
+                            href={`/dossier/recus/${v.remplace.uuid}`}
+                            className="inline-flex min-h-11 items-center font-semibold text-[#4A2E67] underline underline-offset-2 hover:text-[#3A2452] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4A2E67] focus-visible:ring-offset-2"
+                          >
+                            {t('recuAnnuleTelecharger')}
+                          </a>
+                        </p>
+                      ) : null}
                     </td>
                   </tr>
                 ))}

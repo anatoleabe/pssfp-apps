@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources;
 
+use App\Filament\Concerns\BadgeMenuEnCache;
 use App\Filament\Concerns\RestrictedToModule;
 use App\Filament\Navigation\GroupeNavigation;
 use App\Filament\Resources\RequeteResource\Pages;
@@ -21,6 +22,7 @@ use Illuminate\Database\Eloquent\Builder;
 #[BelongsToModule('lmd')]
 class RequeteResource extends Resource
 {
+    use BadgeMenuEnCache;
     use RestrictedToModule;
 
     protected static ?string $model = Requete::class;
@@ -72,7 +74,7 @@ class RequeteResource extends Resource
             ->filters([
                 Tables\Filters\SelectFilter::make('statut')->label('Étape')->options(Requete::STATUTS)->multiple(),
                 Tables\Filters\SelectFilter::make('type')->label('Type')->options([Requete::NOTE => 'Requête de note', Requete::DOCUMENT => 'Demande de document']),
-                Tables\Filters\Filter::make('miennes')->label('Mes requêtes')->query(fn (Builder $q): Builder => $q->where('agent_id', auth()->id())),
+                Tables\Filters\Filter::make('miennes')->label('Mes requêtes')->query(fn (Builder $query): Builder => $query->where('agent_id', auth()->id())),
             ])
             ->actions([Tables\Actions\ViewAction::make()]);
     }

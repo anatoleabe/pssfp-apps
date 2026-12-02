@@ -38,7 +38,7 @@ Contraintes en base (ADR-0011) :
    - M1 : tronc commun ;
    - M2 : l'option correspondant à la spécialité du dossier.
 
-   Un changement d'option est une action motivée, permission `lmd.parcours_changer`.
+   Un changement d'option est une action motivée, permission `lmd.specialite_changer` (administrateurs). Depuis le 27/11/2026, le geste est « Changer la spécialité » (onglet Identité de la fiche) : la spécialité du dossier et le parcours de M2 changent ensemble.
 3. **Contrôles d'une maquette** :
    - Bloquants :
      - crédits des ECUE différents de ceux de l'UE ;
@@ -74,7 +74,7 @@ Contraintes en base (ADR-0011) :
   - import du fichier de maquettes.
 - **Parcours** : codes, libellés, spécialité correspondante.
 - **Règles d'évaluation** : une fiche par année.
-- **Fiche auditeur** : parcours et nombre d'UE inscrites ; actions « Inscrire au parcours » et « Changer de parcours ».
+- **Fiche auditeur** : parcours et nombre d'UE inscrites ; action « Inscrire au parcours » ; « Changer la spécialité » sur l'onglet Identité (administrateurs, 27/11/2026).
 
 Commandes :
 - `lmd:importer-maquettes {fichier} [--appliquer]` ;
@@ -87,13 +87,23 @@ Sans `--appliquer`, elles ne font qu'un rapport.
 - Rubrique « Mon parcours » : semestres, UE et ECUE, crédits et heures. La maquette n'est visible qu'une fois validée.
 - API : `GET /v1/applications/me/parcours`.
 
+### Numérotation des semestres (15/11/2026)
+
+Les maquettes enregistrent le semestre comme l'université : 7 et 8 en M1, 9 et 10 en M2. L'affichage se règle par promotion (Vie académique > Promotions > Réglages, droit `scolarite.promotion`) : « Master (S1 à S4) », par défaut, ou « LMD (S7 à S10) ». Seul `App\Services\Lmd\NumerotationSemestres` compose le libellé (« Semestre 1 », « S1 »).
+
+- Affichage seulement : semestre enregistré, notes, calculs, codes d'UE et règles ne changent pas.
+- Promotion d'une maquette : en M1, celle dont c'est la première année ; en M2, celle de l'année précédente. Promotion d'un auditeur : la campagne qui l'a retenu.
+- Écrans et documents concernés : maquette (titres de semestre, colonne « Sem. » des UE, contrôle « semestre hors 30 crédits »), proposition des quotas horaires, « Mon parcours » et « Mes résultats » (API : `numero_affiche`, `semestre_affiche`), relevé de notes PDF.
+- Les documents déjà délivrés sont des fichiers scellés : ils gardent la numérotation de leur délivrance. Seuls les nouveaux documents suivent le réglage.
+- Le changement de réglage est tracé (journal `scolarite`, événement `numerotation_semestres_modifiee`, valeurs avant et après).
+
 ## 6. Permissions (module « Parcours LMD »)
 
 - **Lecture** : `lmd.consulter`.
 - **Gestion** :
   - `lmd.referentiel` : préparer les maquettes en brouillon et les parcours ;
   - `lmd.inscrire` : inscription pédagogique.
-- **Actions sensibles** : `lmd.maquette_valider`, `lmd.regles`, `lmd.parcours_changer`.
+- **Actions sensibles** : `lmd.maquette_valider`, `lmd.regles`, `lmd.specialite_changer` (remplace `lmd.parcours_changer` le 27/11/2026).
 
 | Rôles | Droits |
 |---|---|

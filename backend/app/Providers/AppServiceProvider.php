@@ -14,6 +14,7 @@ use App\Services\Library\Search\FallbackDocumentSearch;
 use App\Services\Library\Search\MeilisearchDocumentSearch;
 use App\Services\Scanner\NoopPhotoScanner;
 use App\Services\Scanner\PhotoScannerInterface;
+use App\Services\Scolarite\ImputationsCompte;
 use App\Services\Sms\AfricasTalkingProvider;
 use App\Services\Sms\EchoSmsProvider;
 use App\Services\Sms\FakeSmsProvider;
@@ -51,6 +52,10 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app->bind(CoverRenderer::class, PdftoppmCoverRenderer::class);
 
+        // Compte de l'auditeur (ADR-0013) : une seule instance par requête, pour que tous les écrivains
+        // d'argent partagent la mémoire du verrou tenu (refus d'un second auditeur dans la même écriture).
+        $this->app->scoped(ImputationsCompte::class);
+
         $this->app->bind(DocumentSearch::class, function (): DocumentSearch {
             $database = new DatabaseDocumentSearch;
 
@@ -81,6 +86,8 @@ class AppServiceProvider extends ServiceProvider
         // Relevé PDF (rendu DomPDF) : 20 par heure et par compte.
         RateLimiter::for('releve-scolarite', fn (Request $request): Limit => Limit::perHour(20)->by('releve-scolarite|'.($request->user()?->id ?? $request->ip())));
 
+        // Page publique de vérification d'un reçu (QR code) : par adresse IP, sans compte.
+        RateLimiter::for('verification-recus', fn (Request $request): Limit => Limit::perMinute(20)->by('verification-recus|'.$request->ip()));
         // Reçus des versements (Scolarité lot 4) : quota propre, pour ne pas épuiser celui du relevé.
         RateLimiter::for('recus-scolarite', fn (Request $request): Limit => Limit::perHour(30)->by('recus-scolarite|'.($request->user()?->id ?? $request->ip())));
 
@@ -89,6 +96,23 @@ class AppServiceProvider extends ServiceProvider
             ->by('lettre-acces|'.($request->user()?->id ?? $request->ip()).'|'.($request->user()?->currentAccessToken()?->name ?? '')));
 
         RateLimiter::for('consultation-espace', fn (Request $request): Limit => Limit::perMinute(30)->by('consultation-espace|'.$request->ip()));
+        // Écrans d'erreur relayés par le portail : quelques-uns par minute suffisent, et un plafond
+        // quotidien empêche un même visiteur de remplir le journal des erreurs.
+        // Lien de la lettre d'accès (SMS) : jeton aléatoire + date de naissance ; le débit par
+        // visiteur borne en plus tout essai systématique.
+        // Limites larges : derrière le CGNAT des opérateurs mobiles, des dizaines d'auditeurs
+        // partagent une adresse après un envoi groupé. Le jeton (~95 bits) et le verrou par
+        // lien (5 dates fausses) portent la vraie protection.
+        RateLimiter::for('lien-lettre-acces', fn (Request $request): array => [
+            Limit::perMinute(20)->by('lien-lettre-acces:minute|'.$request->ip()),
+            Limit::perHour(120)->by('lien-lettre-acces:heure|'.$request->ip()),
+        ]);
+        // Ouverture de la page (et aperçus des messageries) : rien n'y est consommé.
+        RateLimiter::for('lien-lettre-acces-lecture', fn (Request $request): Limit => Limit::perMinute(60)->by('lien-lettre-acces-lecture|'.$request->ip()));
+        RateLimiter::for('signalement-erreurs', fn (Request $request): array => [
+            Limit::perMinute(20)->by('signalement-erreurs:minute|'.$request->ip()),
+            Limit::perDay(300)->by('signalement-erreurs:jour|'.$request->ip()),
+        ]);
 
         $this->configureLibraryRateLimits();
 

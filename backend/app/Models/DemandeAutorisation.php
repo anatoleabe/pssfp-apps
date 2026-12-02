@@ -34,6 +34,12 @@ class DemandeAutorisation extends Model
     /** En attente d'une décision. */
     public const EN_ATTENTE = [self::SOUMISE, self::VISA_ATTENDU];
 
+    /** Type du circuit pour la correction d'un versement (ADR-0015) ; repris par TypesDemande::CORRIGER_VERSEMENT. */
+    public const TYPE_CORRIGER_VERSEMENT = 'corriger_versement';
+
+    /** Annulation et réémission d'un reçu, décidée par un administrateur (règle du 25/11/2026). */
+    public const TYPE_REEMETTRE_RECU = 'reemettre_recu';
+
     public const MOTIF_MIN = 10;
 
     public $timestamps = false;
@@ -42,7 +48,8 @@ class DemandeAutorisation extends Model
 
     protected $fillable = [];
 
-    protected $casts = ['soumise_le' => 'immutable_datetime', 'echeance' => 'immutable_datetime', 'traitee_le' => 'immutable_datetime'];
+    /** `parametres` : ce que le type exige en plus de son objet (lot A3 : échéance proposée et pièce d'un moratoire), figé comme le reste. */
+    protected $casts = ['soumise_le' => 'immutable_datetime', 'echeance' => 'immutable_datetime', 'traitee_le' => 'immutable_datetime', 'parametres' => 'array'];
 
     public function uniqueIds(): array
     {

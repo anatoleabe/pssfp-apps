@@ -4,17 +4,17 @@ declare(strict_types=1);
 
 namespace App\Services\Lmd;
 
+use App\Models\AcquisUe;
 use App\Models\InscriptionAnnuelle;
 use App\Models\InscriptionPedagogique;
 use App\Models\Maquette;
-use App\Models\Parcours;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
-use InvalidArgumentException;
 
 /**
  * Inscription pédagogique (spec lot 4, § 3.5) : une ligne par UE de la maquette
- * de référence (parcours et année de l'inscription), validée seulement.
+ * de référence (parcours et année de l'inscription), validée seulement. Une UE déjà acquise
+ * une année antérieure au même niveau est posée « capitalisée » (lot 18).
  * Rejouable sans doublon.
  */
 final class InscriptionsPedagogiques
@@ -49,13 +49,17 @@ final class InscriptionsPedagogiques
             if ($inscription->parcours_id === null) {
                 $inscription->forceFill(['parcours_id' => $parcours->id])->save();
             }
-            $lignes = $maquette->ues()->pluck('id')->map(fn (int $id): array => [
+            // Lot 18 : le redoublant garde ses UE acquises une année antérieure au même niveau.
+            $acquises = AcquisUe::query()->where('auditeur_id', $inscription->auditeur_id)->where('niveau', $inscription->niveau)
+                ->where('annee_academique', '<', $inscription->annee_academique)->orderBy('annee_academique')->pluck('annee_academique', 'unite_enseignement_id');
+            $lignes = $maquette->ues()->pluck('unite_enseignement_id', 'id')->map(fn (int $ue, int $id): array => [
                 'inscription_annuelle_id' => $inscription->id,
                 'maquette_ue_id' => $id,
-                'statut' => InscriptionPedagogique::INSCRIT,
+                'statut' => $acquises->has($ue) ? InscriptionPedagogique::CAPITALISEE : InscriptionPedagogique::INSCRIT,
+                'motif' => $acquises->has($ue) ? 'UE acquise en '.$acquises->get($ue) : null,
                 'created_at' => now(),
                 'updated_at' => now(),
-            ])->all();
+            ])->values()->all();
             $creees = InscriptionPedagogique::query()->insertOrIgnore($lignes);
             if ($creees > 0) {
                 activity('lmd')->causedBy($auteur)->performedOn($inscription)->event('inscription_pedagogique')
@@ -99,39 +103,5 @@ final class InscriptionsPedagogiques
             });
 
         return $bilan;
-    }
-
-    /**
-     * Change le parcours d'une inscription (option de M2) et refait l'inscription
-     * pédagogique. Les UE de l'ancien parcours sont retirées : sans note au lot 4.
-     *
-     * @return array{issue: string, parcours: ?string, ues: int}
-     *
-     * @throws InvalidArgumentException motif absent, niveau différent, même parcours
-     */
-    public function changerParcours(InscriptionAnnuelle $inscription, Parcours $nouveau, User $auteur, string $motif): array
-    {
-        abort_unless($auteur->can(PermissionsLmd::CHANGER_PARCOURS), 403);
-        $motif = trim($motif);
-        if (mb_strlen($motif) < 10) {
-            throw new InvalidArgumentException('Indiquez le motif du changement de parcours (10 caractères au moins).');
-        }
-        if ($nouveau->niveau !== $inscription->niveau) {
-            throw new InvalidArgumentException('Ce parcours n\'est pas du niveau de l\'inscription.');
-        }
-        if ($inscription->parcours_id === $nouveau->id) {
-            throw new InvalidArgumentException('L\'auditeur suit déjà ce parcours.');
-        }
-
-        $ancien = $inscription->parcours?->code;
-        DB::transaction(function () use ($inscription, $nouveau, $auteur, $motif, $ancien): void {
-            $inscription->inscriptionsPedagogiques()->delete();
-            $inscription->forceFill(['parcours_id' => $nouveau->id])->save();
-            activity('lmd')->causedBy($auteur)->performedOn($inscription)->event('parcours_change')
-                ->withProperties(['ancien' => $ancien, 'nouveau' => $nouveau->code, 'motif' => $motif])
-                ->log('Parcours changé');
-        });
-
-        return $this->inscrire($inscription->refresh(), null);
     }
 }

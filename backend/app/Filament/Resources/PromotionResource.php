@@ -15,6 +15,7 @@ use App\Models\CampagneCandidature;
 use App\Models\Candidature;
 use App\Services\DocumentsAuditeurs\DocumentsAuditeurs;
 use App\Services\DocumentsAuditeurs\ParametresLettres;
+use App\Services\Lmd\NumerotationSemestres;
 use App\Support\BelongsToModule;
 use App\Support\CandidatureObjectStorage;
 use Filament\Forms;
@@ -55,9 +56,9 @@ class PromotionResource extends Resource
 
     protected static ?string $navigationIcon = 'heroicon-o-user-group';
 
-    protected static ?string $navigationGroup = GroupeNavigation::SCOLARITE;
+    protected static ?string $navigationGroup = GroupeNavigation::REGLAGES;
 
-    protected static ?int $navigationSort = 20;
+    protected static ?int $navigationSort = 15;
 
     public static function canViewAny(): bool
     {
@@ -89,11 +90,15 @@ class PromotionResource extends Resource
         return false;
     }
 
-    /** Une promotion naît avec ses premiers retenus. */
+    /**
+     * Une promotion naît avec ses premiers retenus ; une promotion antérieure (close, sans aucun dossier) se montre dès
+     * sa création, pour être réglée avant la réinscription de ses anciens (spec de la réinscription des anciens, §5.2).
+     */
     public static function getEloquentQuery(): Builder
     {
         return parent::getEloquentQuery()
-            ->whereHas('candidatures', fn (Builder $q) => $q->where('statut', Candidature::STATUT_ACCEPTE))
+            ->where(fn (Builder $p) => $p->whereHas('candidatures', fn (Builder $q) => $q->where('statut', Candidature::STATUT_ACCEPTE))
+                ->orWhere(fn (Builder $v) => $v->where('status', 'closed')->whereDoesntHave('candidatures')))
             ->withCount([
                 'candidatures as retenus_count' => fn (Builder $q) => $q->where('statut', Candidature::STATUT_ACCEPTE)->whereNull('withdrawn_at'),
                 'candidatures as matricules_count' => fn (Builder $q) => $q->whereNotNull('matricule')->whereNull('withdrawn_at'),
@@ -114,6 +119,19 @@ class PromotionResource extends Resource
                 ]),
 
             self::sectionDocumentsAuditeurs(),
+
+            Forms\Components\Section::make('Parcours LMD')
+                ->schema([
+                    Forms\Components\Select::make('numerotation_semestres')
+                        ->label('Numérotation des semestres')
+                        ->options(NumerotationSemestres::MODES)
+                        ->in(array_keys(NumerotationSemestres::MODES))
+                        ->default(NumerotationSemestres::MASTER)
+                        ->required()
+                        ->native(false)
+                        ->selectablePlaceholder(false)
+                        ->helperText('Affichage seulement : S1 et S2 en M1, S3 et S4 en M2, ou S7 et S8 en M1, S9 et S10 en M2, comme l\'université. Les maquettes, les notes et les codes d\'UE ne changent pas ; les documents déjà délivrés gardent leur numérotation.'),
+                ]),
         ]));
     }
 

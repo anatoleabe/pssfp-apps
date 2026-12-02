@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\DocumentDownload;
+use App\Models\ErreurTechnique;
 use App\Models\SearchLog;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -27,7 +28,8 @@ Schedule::command('library:check-index')
     ->withoutOverlapping();
 
 // RGPD (spec V1 §5.1) : recherches purgées à 90 jours, téléchargements à 180 jours.
-Schedule::command('model:prune', ['--model' => [SearchLog::class, DocumentDownload::class]])
+// Erreurs techniques (journal de l'administration) : purgées à 90 jours.
+Schedule::command('model:prune', ['--model' => [SearchLog::class, DocumentDownload::class, ErreurTechnique::class]])
     ->dailyAt('02:00')
     ->withoutOverlapping();
 
@@ -45,6 +47,15 @@ Schedule::call(function (): void {
 
 // Contrôle interne (lot 14a, D30) : anomalies ouvertes, mises à jour, fermées chaque matin avant l'arrivée des agents.
 Schedule::command('supervision:executer')->dailyAt('05:30')->withoutOverlapping();
+
+// Accès anticipé (Scolarité, lot A1) : relance des déblocages échus, à 08:00 heure de Yaoundé.
+Schedule::command('scolarite:relancer-deblocages')->dailyAt('08:00')->timezone('Africa/Douala')->withoutOverlapping();
+
+// Versements non confirmés par la scolarité depuis 7 jours (décision du 15/11/2026) : relance de l'auditeur, à 08:00 heure de Yaoundé.
+Schedule::command('scolarite:relancer-confirmations')->dailyAt('08:00')->timezone('Africa/Douala')->withoutOverlapping();
+
+// Tranches échues (spec lot 23) : relance des auditeurs en retard, à 08:30 heure de Yaoundé, si le réglage est allumé dans Paramètres.
+Schedule::command('scolarite:relancer-tranches')->dailyAt('08:30')->timezone('Africa/Douala')->withoutOverlapping();
 
 // Messagerie interne (lot 14b-1, D31) : copies externes (courriel, SMS) des messages, trois tentatives au plus.
 Schedule::command('messagerie:envoyer')->everyFiveMinutes()->withoutOverlapping();

@@ -23,7 +23,7 @@ class RecuVersement extends Model
 
     protected $fillable = [];
 
-    protected $casts = ['date_versement' => 'immutable_date', 'emis_at' => 'datetime', 'montant' => 'integer', 'total_verse' => 'integer', 'reste_a_payer' => 'integer'];
+    protected $casts = ['date_versement' => 'immutable_date', 'emis_at' => 'datetime', 'montant' => 'integer', 'total_verse' => 'integer', 'reste_a_payer' => 'integer', 'verifie_le' => 'immutable_date', 'ventilation' => 'array'];
 
     protected static function booted(): void
     {
@@ -59,6 +59,27 @@ class RecuVersement extends Model
     public function annulation(): HasOne
     {
         return $this->hasOne(AnnulationRecu::class, 'recu_id');
+    }
+
+    /** Reçu annulé que celui-ci remplace (correction du versement, ou réémission pour le même versement ; ADR-0015). */
+    public function remplace(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'remplace_recu_id');
+    }
+
+    /** Reçu émis à la place de celui-ci, une fois annulé. */
+    public function remplacant(): HasOne
+    {
+        return $this->hasOne(self::class, 'remplace_recu_id');
+    }
+
+    /**
+     * Le reçu lié (remplacé ou remplaçant) est-il du même auditeur ? Sinon (erreur d'auditeur corrigée), seul le numéro de
+     * la pièce de correction se cite : jamais le reçu d'un autre auditeur.
+     */
+    public function memeAuditeur(?self $autre): bool
+    {
+        return $autre !== null && $autre->versement?->auditeur_id === $this->versement?->auditeur_id;
     }
 
     public function estAnnule(): bool

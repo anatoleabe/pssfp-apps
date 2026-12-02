@@ -42,7 +42,7 @@ it('refuse une référence déjà prise pour le même mode, même sur un autre a
 it('accepte la même référence sur un autre mode, ou après annulation', function (): void {
     $v = Versement::factory()->create(['mode' => 'virement', 'reference' => 'BOR-2']);
     Versement::factory()->create(['mode' => 'especes', 'reference' => 'BOR-2']);
-    $v->forceFill(['annule_at' => now(), 'annule_motif' => 'Erreur'])->save();
+    annulerVersement($v, 'Erreur');
 
     expect(Versement::factory()->create(['mode' => 'virement', 'reference' => 'BOR-2'])->exists)->toBeTrue();
 });
@@ -105,7 +105,7 @@ it('filtre en base comme le calcul en PHP', function (int $remise, int $verse, ?
     'tout soldé' => [0, 1185000, '2020-01-01', '2020-06-01'],
     'remise couvrant les tranches, échues' => [1000000, 185000, '2020-01-01', '2020-06-01'],
     'exonération totale' => [1185000, 0, '2020-01-01', '2020-06-01'],
-    'trop-perçu' => [0, 1300000, '2020-01-01', '2020-06-01'],
+    'excédent conservé comme avance' => [0, 1300000, '2020-01-01', '2020-06-01'],
 ]);
 
 it('range les références en majuscules, sans espaces autour', function (): void {

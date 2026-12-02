@@ -697,6 +697,9 @@
       "recipisse": "Download my receipt",
       "retenuTitle": "Congratulations, you have been selected!",
       "retenuLead": "The selection board has accepted your application to the Advanced Program of Specialisation in Public Finance.",
+      "reinscritTitle": "Welcome back to the PSSFP!",
+      "reinscritLead": "Your re-enrolment in the Advanced Program of Specialisation in Public Finance has been recorded, under your usual registration number.",
+      "reinscritNextSteps": "Pay your enrolment fees and show your bank receipt to the registry: your access to the training platform will open as soon as it is confirmed, and you will then receive the link to your access letter by SMS and email.",
       "nextStepsTitle": "Next steps",
       "nextStepsDefault": "You will receive a notice by SMS and email with the final enrolment procedure and the start-of-year calendar. Keep your phone reachable and check this page regularly.",
       "commentTitle": "Note from the admissions committee",
@@ -759,7 +762,14 @@
       "enRetard": "Overdue",
       "echeance": "Due: {date}",
       "remise": "Reduction granted: {montant}",
-      "tropPercu": "Overpayment: {montant}",
+      "avance": "Advance payment: {montant}",
+      "aConfirmer": "including {montant} awaiting confirmation",
+      "aConfirmerConsigne": "Show the registry the original bank receipt of each payment awaiting confirmation: until it is confirmed, it does not count towards your access to courses.",
+      "colConfirmation": "Verification",
+      "confirmeLe": "Verified on {date}",
+      "aPresenter": "Bank receipt to show to the registry",
+      "confirmationEnCours": "Confirmation in progress",
+      "palierAConfirmer": "Paid, awaiting confirmation by the registry",
       "versementsTitre": "My payments ({count})",
       "aucunVersement": "No payment recorded yet.",
       "colDate": "Date",
@@ -768,11 +778,14 @@
       "colReference": "Reference",
       "colRecu": "Receipt",
       "recuTelecharger": "Download receipt",
+      "remplaceRecu": "Replaces receipt {numero}, cancelled on {date}",
+      "remplaceRecuSansDate": "Replaces receipt {numero}, cancelled",
+      "recuAnnuleTelecharger": "Download the cancelled receipt",
       "recuEnAttente": "—",
       "recuError": "The receipt could not be downloaded. Please try again in a moment.",
       "releve": "Download my statement (PDF)",
       "releveError": "The statement could not be produced. Please try again in a moment.",
-      "note": "Payments are recorded by the PSSFP registry once the bank slip is received. The bank slip is authoritative.",
+      "note": "Payments are recorded by the PSSFP finance office, then verified by the registry against the original bank receipt. The bank slip is authoritative.",
       "fraisDossier": "The application fee (50,000 FCFA) is not included in these amounts.",
       "niveaux": {
         "M1": "Master 1",
@@ -804,7 +817,11 @@
       "ouvrir": "Open eCampus",
       "conseil": "This password is yours and does not change: never share it.",
       "bloque": "Your access will be available once the registration fee is paid: {reste} still due.",
+      "confirmationRecu": "Show your receipt to the registry to have your payment confirmed: your access will be available as soon as it is confirmed.",
+      "confirmationEnCours": "Your payment is being confirmed by the registry: your access will be available as soon as it is confirmed.",
       "preparation": "Your registration is paid: your access is being prepared. You will receive a text message as soon as it is ready.",
+      "preparationAnticipe": "Your access is being prepared. You will receive a text message as soon as it is ready.",
+      "anticipe": "Access granted before payment: to be settled before {date}.",
       "consultation": "Read-only view: the password is not shown.",
       "erreurs": {
         "indisponible": "Your access is not available yet.",
@@ -1204,9 +1221,16 @@
       "aucunTitre": "No results published yet",
       "aucun": "Your results will appear here as soon as they are published, after the jury's deliberation.",
       "annee": "Year {annee} · {session}",
+      "semestre": "Year {annee} · Semester {semestre} · {session}",
       "session": {
         "normale": "regular session",
-        "rattrapage": "after resit"
+        "rattrapage": "after resit",
+        "admission": "admission board"
+      },
+      "decisionSemestre": {
+        "AD": "Semester passed",
+        "AS": "Semester passed",
+        "AJ": "Semester not passed"
       },
       "decision": {
         "AD": "Passed",
@@ -1234,6 +1258,7 @@
         "non_acquise": "Not passed"
       },
       "releve": "Transcript (PDF)",
+      "releveSemestre": "Semester transcript (PDF)",
       "attestation": "Certificate of achievement (PDF)",
       "certificatTitre": "Certificate of enrolment",
       "certificat": "Certificate of enrolment for the current year (PDF)",
@@ -1345,6 +1370,15 @@
         "distanciel": "Remote",
         "hybride": "Hybrid"
       }
+    },
+    "examens": {
+      "eyebrow": "My exams",
+      "titre": "Exams you are called to sit",
+      "intro": "Schedule published by the registrar's office. Go to the room shown, with your student card.",
+      "nonAutorise": "A tuition instalment is overdue: you are not allowed to sit exams until your situation is settled. Please contact the finance office.",
+      "rattrapage": "Resit",
+      "salle": "Room: {salle}",
+      "salleAVenir": "Room to be announced"
     }
   },
   "verification": {
@@ -1356,6 +1390,40 @@
     "numero": "Number",
     "titulaire": "Holder",
     "date": "Issued on",
-    "aide": "Compare these details with the document presented. A revoked document is no longer valid."
+    "aide": "Compare these details with the document presented. A revoked document is no longer valid.",
+    "contenu": {
+      "title": "Check the document's content",
+      "intro": "The code confirms that a document was issued. To make sure the file you were given has not been altered, select it below.",
+      "label": "PDF file received",
+      "confidentialite": "The file stays on your device: only its digital fingerprint is compared.",
+      "etat": {
+        "calcul": "Checking…",
+        "conforme": "This file is identical to the document issued by PSSFP.",
+        "different": "This file differs from the issued document: it has been altered or it is not the right file. Do not rely on it and contact the registry.",
+        "indisponible": "The check could not be completed. Please try again in a few minutes.",
+        "trop_lourd": "This file exceeds 20 MB: a PSSFP document is much smaller.",
+        "pas_pdf": "Please select a PDF file."
+      }
+    }
+  },
+  "lienLettre": {
+    "title": "Your FOAD access letter",
+    "intro": "To download your access letter (eCampus student ID and password), confirm your date of birth.",
+    "dateLabel": "Date of birth",
+    "dateHelp": "As stated in your application file.",
+    "submit": "Download my letter (PDF)",
+    "validite": "This personal link expires on {date}. Do not share it with anyone.",
+    "invalide": "This link is no longer valid: it has expired, has already been used several times or has been replaced by a new link.",
+    "invalideAide": "Sign in to your account to find your letter, or ask the Registrar's Office for a new link.",
+    "connexion": "Sign in to my account",
+    "erreurs": {
+      "date": "Incorrect date of birth. You have {restantes, plural, one {# attempt} other {# attempts}} left.",
+      "verrouille": "Too many attempts: this link is now closed. Sign in to your account or ask the Registrar's Office for a new link.",
+      "invalide": "This link is no longer valid. Sign in to your account or ask the Registrar's Office for a new link.",
+      "non_prete": "Your letter is not ready yet. Please try again later or contact the Registrar's Office.",
+      "limite": "Too many attempts from this device. Please try again in a few minutes.",
+      "indisponible": "The service is temporarily unavailable. Please try again in a moment.",
+      "format": "Enter your date of birth."
+    }
   }
 }

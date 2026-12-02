@@ -48,7 +48,10 @@ final class Demandes
         private readonly Messagerie $messagerie,
     ) {}
 
-    public function soumettre(User $demandeur, string $type, ?int $entiteId, string $motif, ?string $objetLibre = null): DemandeAutorisation
+    /**
+     * @param  array<string, mixed>  $parametres  ce que le type exige en plus de son objet (lot A3 : échéance et pièce d'un moratoire)
+     */
+    public function soumettre(User $demandeur, string $type, ?int $entiteId, string $motif, ?string $objetLibre = null, array $parametres = []): DemandeAutorisation
     {
         $t = TypesDemande::type($type);
         $motif = trim($motif);
@@ -67,11 +70,12 @@ final class Demandes
             throw new InvalidArgumentException('Trop de demandes soumises ou en attente : patientez, ou retirez celles qui n\'ont plus lieu d\'être.');
         }
         $objet = $this->objet($type, $entiteId, $objetLibre);
-        if (! $t['visa'] && $demandeur->can($this->types->permission($type, $entiteId))) {
+        if (! $t['visa'] && ! TypesDemande::toujoursParDemande($type) && $demandeur->can($this->types->permission($type, $entiteId))) {
             throw new InvalidArgumentException('Vous détenez déjà ce droit : agissez directement, sans demande.');
         }
+        $parametres = $this->types->parametres($type, $entiteId, $parametres);
 
-        $demande = $this->enregistrer($demandeur, $type, $entiteId, $objet, $motif, $t['heures']);
+        $demande = $this->enregistrer($demandeur, $type, $entiteId, $objet, $motif, $t['heures'], $parametres);
         RateLimiter::hit($cle, 3600);
         $this->prevenir($demandeur, $this->destinataires($demande), $demande, 'Demande '.$demande->numero.' — '.$t['libelle'],
             $this->resume($demande)."\n\nRéponse attendue avant le ".$demande->echeance->setTimezone(self::FUSEAU)->format('d/m/Y à H:i').'.'
@@ -159,13 +163,16 @@ final class Demandes
      * Approuve ou rejette. `$statutVu` : le statut affiché quand l'utilisateur a cliqué ; s'il a changé, la décision est refusée.
      * Renvoie le résultat lisible (exécution, visa attendu, rejet, échec).
      */
-    public function decider(User $decideur, DemandeAutorisation $demande, bool $approuve, ?string $commentaire = null, ?string $statutVu = null): string
+    /**
+     * @param  array<string, mixed>  $options  ce que la décision atteste en plus (correction d'un versement : attestation, fermeture d'accès)
+     */
+    public function decider(User $decideur, DemandeAutorisation $demande, bool $approuve, ?string $commentaire = null, ?string $statutVu = null, array $options = []): string
     {
         $commentaire = trim((string) $commentaire);
         if (! $approuve && mb_strlen($commentaire) < self::COMMENTAIRE_MIN) {
             throw new InvalidArgumentException('Un rejet se motive (10 caractères au moins).');
         }
-        [$d, $resultat, $suite] = DB::transaction(function () use ($decideur, $demande, $approuve, $commentaire, $statutVu): array {
+        [$d, $resultat, $suite] = DB::transaction(function () use ($decideur, $demande, $approuve, $commentaire, $statutVu, $options): array {
             $d = DemandeAutorisation::query()->lockForUpdate()->findOrFail($demande->id);
             if (! $d->enAttente()) {
                 throw new InvalidArgumentException('Demande déjà traitée ('.(DemandeAutorisation::STATUTS[$d->statut] ?? $d->statut).').');
@@ -182,6 +189,9 @@ final class Demandes
                     : 'Vous n\'avez pas le droit requis pour décider cette demande.');
             }
             $qualite = $d->statut === DemandeAutorisation::VISA_ATTENDU ? DecisionDemande::CONTROLE_INTERNE : DecisionDemande::RESPONSABLE;
+            if ($approuve) {
+                $this->types->verifierApprobation($d, $options, $decideur);
+            }
             DecisionDemande::query()->create([
                 'demande_id' => $d->id, 'decideur_id' => $decideur->id, 'qualite' => $qualite,
                 'decision' => $approuve ? DecisionDemande::APPROUVE : DecisionDemande::REJETE,
@@ -201,7 +211,7 @@ final class Demandes
                 return [$d, 'Approuvée par le responsable ; visa du contrôle interne attendu', 'visa'];
             }
 
-            return [$d, $this->executer($d), null];
+            return [$d, $this->executer($d, $options), null];
         });
 
         $this->prevenir($decideur, [$d->demandeur_id], $d, 'Demande '.$d->numero.' — '.$resultat,
@@ -235,17 +245,18 @@ final class Demandes
      * Exécution dans un point de sauvegarde, sous l'identité du responsable qui a approuvé, sur l'objet tel qu'il était à la
      * soumission (empreinte). Un échec garde les décisions et passe la demande en « échec d'exécution ».
      */
-    private function executer(DemandeAutorisation $d): string
+    /** @param  array<string, mixed>  $options */
+    private function executer(DemandeAutorisation $d, array $options = []): string
     {
         $responsable = User::query()->findOrFail($d->decisions()->where('qualite', DecisionDemande::RESPONSABLE)->value('decideur_id'));
         $motif = 'Demande '.$d->numero.' : '.$d->motif;
         try {
-            $resultat = DB::transaction(function () use ($d, $responsable, $motif): string {
+            $resultat = DB::transaction(function () use ($d, $responsable, $motif, $options): string {
                 if ($d->empreinte !== null && $this->types->empreinte($d->type, $d->entite_id) !== $d->empreinte) {
                     throw new InvalidArgumentException('l\'objet a été modifié depuis la demande ; soumettez-en une nouvelle sur sa version actuelle.');
                 }
 
-                return $this->types->executer($d->type, $d->entite_id, $responsable, $motif);
+                return $this->types->executer($d->type, $d->entite_id, $responsable, $motif, $d->parametres ?? [], $d, $options);
             });
             $d->forceFill(['statut' => DemandeAutorisation::EXECUTEE, 'traitee_le' => now(), 'resultat' => mb_substr($resultat, 0, 1000)])->save();
             $this->journal($responsable, $d, 'demande_executee', 'Demande exécutée', ['resultat' => $resultat]);
@@ -265,18 +276,19 @@ final class Demandes
         }
     }
 
-    private function enregistrer(User $demandeur, string $type, ?int $entiteId, string $objet, string $motif, int $heures): DemandeAutorisation
+    /** @param  array<string, mixed>|null  $parametres */
+    private function enregistrer(User $demandeur, string $type, ?int $entiteId, string $objet, string $motif, int $heures, ?array $parametres): DemandeAutorisation
     {
         for ($essai = 1; ; $essai++) {
             try {
-                return DB::transaction(function () use ($demandeur, $type, $entiteId, $objet, $motif, $heures): DemandeAutorisation {
+                return DB::transaction(function () use ($demandeur, $type, $entiteId, $objet, $motif, $heures, $parametres): DemandeAutorisation {
                     $annee = (int) CarbonImmutable::now(self::FUSEAU)->format('Y');
                     $sequence = (int) DemandeAutorisation::query()->where('annee', $annee)->max('sequence') + 1;
                     $d = new DemandeAutorisation;
                     $d->forceFill([
                         'numero' => sprintf('DM-%d-%05d', $annee, $sequence), 'annee' => $annee, 'sequence' => $sequence,
                         'type' => $type, 'demandeur_id' => $demandeur->id, 'entite_id' => $entiteId, 'objet' => $objet, 'motif' => $motif,
-                        'empreinte' => $this->types->empreinte($type, $entiteId),
+                        'empreinte' => $this->types->empreinte($type, $entiteId), 'parametres' => $parametres,
                         'statut' => DemandeAutorisation::SOUMISE, 'soumise_le' => now(), 'echeance' => now()->addHours($heures),
                     ])->save();
 
@@ -351,7 +363,11 @@ final class Demandes
 
     private function resume(DemandeAutorisation $d): string
     {
-        return 'Type : '.TypesDemande::type($d->type)['libelle']."\nObjet : ".$d->objet."\nDemandeur : ".($d->demandeur?->name ?? '—')."\nMotif : ".$d->motif;
+        $precisions = TypesDemande::precisions($d->type, $d->parametres);
+
+        return 'Type : '.TypesDemande::type($d->type)['libelle']."\nObjet : ".$d->objet
+            .($precisions === [] ? '' : "\n".implode("\n", $precisions))
+            ."\nDemandeur : ".($d->demandeur?->name ?? '—')."\nMotif : ".$d->motif;
     }
 
     /** @param  array<string, mixed>  $proprietes */

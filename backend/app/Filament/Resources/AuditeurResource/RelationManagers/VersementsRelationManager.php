@@ -6,8 +6,11 @@ namespace App\Filament\Resources\AuditeurResource\RelationManagers;
 
 use App\Filament\Concerns\ChecksModuleAccess;
 use App\Filament\Resources\AuditeurResource\AuditeurActions;
+use App\Filament\Resources\AuditeurResource\ConfirmationActions;
+use App\Filament\Resources\AuditeurResource\CorrectionActions;
 use App\Filament\Resources\AuditeurResource\RecuActions;
 use App\Models\Auditeur;
+use App\Models\RecuVersement;
 use App\Models\Versement;
 use App\Services\Scolarite\LibelleSituation;
 use App\Support\BelongsToModule;
@@ -52,7 +55,7 @@ class VersementsRelationManager extends RelationManager
     public function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with(['saisiPar', 'annulePar', 'inscription', 'recus.annulation']))
+            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with(['saisiPar', 'annulePar', 'inscription', 'recus.annulation', 'confirmation.confirmePar', 'correction', 'correctionOrigine']))
             ->defaultSort('date_versement', 'desc')
             ->recordTitleAttribute('reference')
             ->columns([
@@ -69,8 +72,21 @@ class VersementsRelationManager extends RelationManager
                     ->getStateUsing(fn (Versement $record): string => $record->recuEnVigueur()?->numero ?? '—')
                     ->description(fn (Versement $record): ?string => ($a = $record->recus->sortByDesc('id')->first()?->annulation) !== null && $record->recuEnVigueur() === null
                         ? 'annulé ('.$a->numero.')' : null),
+                // Confirmation par la scolarité (15/11/2026) : seul l'argent confirmé compte pour l'accès.
+                Tables\Columns\TextColumn::make('confirmation')->label('Confirmation')->badge()
+                    ->getStateUsing(fn (Versement $record): string => ConfirmationActions::etat($record))
+                    ->color(fn (Versement $record): string => match (true) {
+                        $record->confirmation !== null => 'success',
+                        $record->estAnnule() => 'gray',
+                        default => 'warning',
+                    })
+                    ->description(fn (Versement $record): ?string => $record->confirmation?->confirmePar?->name),
                 Tables\Columns\TextColumn::make('etat')->label('État')->badge()
-                    ->getStateUsing(fn (Versement $record): string => $record->estAnnule() ? 'Annulé' : 'Valide')
+                    ->getStateUsing(fn (Versement $record): string => match (true) {
+                        ! $record->estAnnule() => $record->correctionOrigine !== null ? 'Valide (remplaçant)' : 'Valide',
+                        $record->correction?->versement_remplacant_id !== null => 'Remplacé',
+                        default => 'Annulé',
+                    })
                     ->color(fn (Versement $record): string => $record->estAnnule() ? 'gray' : 'success')
                     ->tooltip(fn (Versement $record): ?string => $record->estAnnule()
                         ? 'Annulé le '.$record->annule_at->timezone('Africa/Douala')->format('d/m/Y').' par '.($record->annulePar?->name ?? '—').' : '.$record->annule_motif
@@ -79,12 +95,19 @@ class VersementsRelationManager extends RelationManager
             ->headerActions([])
             ->actions([
                 Tables\Actions\ActionGroup::make([
+                    ConfirmationActions::confirmer(),
                     AuditeurActions::voirJustificatif(),
+                    AuditeurActions::anciensJustificatifs(),
+                    AuditeurActions::remplacerJustificatif(),
                     AuditeurActions::ajouterJustificatif(),
-                    AuditeurActions::annulerVersement(),
+                    CorrectionActions::rectifier(),
+                    CorrectionActions::corriger(),
+                    CorrectionActions::annuler(),
                     RecuActions::emettre(),
+                    RecuActions::imprimer(fn (Versement $v): ?RecuVersement => $v->recuEnVigueur()),
                     RecuActions::telechargerDepuisVersement(),
-                    RecuActions::annulerDepuisVersement(),
+                    RecuActions::renvoyer(fn (Versement $v): ?RecuVersement => $v->recuEnVigueur()),
+                    RecuActions::reemettre(fn (Versement $v): ?RecuVersement => $v->estAnnule() ? null : $v->recuEnVigueur()),
                 ])->tooltip('Actions sur ce versement'),
             ])
             ->bulkActions([]);

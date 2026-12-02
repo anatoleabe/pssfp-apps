@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Http\Resources\ScolariteResource;
 use App\Models\BaremeScolarite;
 use App\Models\CampagneCandidature;
 use App\Models\Candidature;
+use App\Models\DeblocageAcces;
 use App\Models\User;
 use App\Models\Versement;
 use App\Services\Ecampus\ComptesEcampus;
@@ -81,6 +83,26 @@ it('ne montre pas l\'identifiant tant que l\'accès est bloqué', function (): v
         ->assertJsonPath('data.verse', 0);
 });
 
+it('ouvre l\'accès d\'un auditeur débloqué avant paiement, avec la date à laquelle régulariser', function (): void {
+    DeblocageAcces::factory()->create([
+        'inscription_annuelle_id' => $this->bruno->auditeur->inscriptionCourante->id, 'echeance' => '2026-12-01',
+    ]);
+
+    $this->withToken(($this->jeton)($this->bruno))->getJson('/v1/applications/me/scolarite')
+        ->assertOk()
+        ->assertJsonPath('data.acces.etat', 'disponible')
+        ->assertJsonPath('data.acces.regulariser_avant', '2026-12-01')
+        ->assertJsonMissingPath('data.acces.reste_inscription')
+        // La situation ne change pas : rien n'est tenu pour payé.
+        ->assertJsonPath('data.verse', 0)
+        ->assertJsonPath('data.paliers.0.solde', false);
+
+    // Le garde Sanctum garde l'auditeur de la requête précédente : on l'oublie.
+    app('auth')->forgetGuards();
+    $this->withToken(($this->jeton)($this->awa))->getJson('/v1/applications/me/scolarite')
+        ->assertOk()->assertJsonMissingPath('data.acces.regulariser_avant');
+});
+
 it('répond 404 sans fiche auditeur, ou pour un dossier retiré', function (): void {
     $sansFiche = Candidature::factory()->forCampagne($this->campagne)->submitted()->create([
         'statut' => Candidature::STATUT_CANDIDAT, 'phone_e164' => '+237699002003', 'email' => 'x@example.org',
@@ -151,6 +173,37 @@ it('produit le relevé PDF de l\'auditeur, sans mot de passe', function (): void
         ->and($reponse->headers->get('Content-Disposition'))->toContain('releve-scolarite')
         ->and($reponse->headers->get('Cache-Control'))->toContain('no-store')
         ->and(substr((string) $reponse->getContent(), 0, 4))->toBe('%PDF');
+});
+
+it('présente l\'excédent comme l\'avance du compte : « versé » ramené au dû, `trop_percu` égal à `avance` jusqu\'à D2', function (): void {
+    // 300 000 + 985 000 versés pour 1 185 000 dus.
+    Versement::factory()->create(['inscription_annuelle_id' => $this->inscription->id, 'montant' => 985000, 'reference' => 'BOR-A3', 'date_versement' => '2026-11-03']);
+
+    $this->withToken(($this->jeton)($this->awa))->getJson('/v1/applications/me/scolarite')
+        ->assertOk()
+        ->assertJsonPath('data.reste', 0)
+        ->assertJsonPath('data.verse', 1185000)
+        ->assertJsonPath('data.avance', 100000)
+        ->assertJsonPath('data.trop_percu', 100000)
+        ->assertJsonCount(2, 'data.versements');
+
+    $html = view('pdf.releve-scolarite', [
+        'dossier' => $this->awa->fresh(),
+        'situation' => (new ScolariteResource($this->awa->fresh()))->toArray(request()),
+        'edite_le' => now('Africa/Douala'),
+    ])->render();
+    expect($html)->toContain('Avance sur la scolarité à venir : 100 000 FCFA')
+        ->not->toContain('Trop-perçu');
+});
+
+it('ne montre à l\'auditeur que l\'avance de son propre compte', function (): void {
+    Versement::factory()->create(['inscription_annuelle_id' => $this->inscription->id, 'montant' => 985000, 'reference' => 'BOR-A4', 'date_versement' => '2026-11-03']);
+
+    $this->withToken(($this->jeton)($this->bruno))->getJson('/v1/applications/me/scolarite')
+        ->assertOk()
+        ->assertJsonPath('data.avance', 0)
+        ->assertJsonPath('data.trop_percu', 0)
+        ->assertJsonPath('data.verse', 0);
 });
 
 it('garde la scolarité visible quand l\'auditeur ouvre un brouillon dans une campagne suivante', function (): void {

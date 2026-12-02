@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use App\Http\Controllers\Api\Applications\CandidatureController;
 use App\Http\Controllers\Api\Applications\EmploiDuTempsController;
+use App\Http\Controllers\Api\Applications\ExamensController;
+use App\Http\Controllers\Api\Applications\LienLettreAccesController;
 use App\Http\Controllers\Api\Applications\MemoireController;
 use App\Http\Controllers\Api\Applications\ParcoursController;
 use App\Http\Controllers\Api\Applications\QrCandidatureController;
@@ -14,6 +16,7 @@ use App\Http\Controllers\Api\Articles\ArticleController;
 use App\Http\Controllers\Api\Auth\AuthCandidatController;
 use App\Http\Controllers\Api\Auth\ConsultationEspaceController;
 use App\Http\Controllers\Api\Contact\ContactController;
+use App\Http\Controllers\Api\Erreurs\SignalementErreurPortailController;
 use App\Http\Controllers\Api\Library\CatalogueController;
 use App\Http\Controllers\Api\Library\DocumentController as LibraryDocumentController;
 use App\Http\Controllers\Api\Library\DownloadController;
@@ -78,6 +81,25 @@ Route::prefix('auth/candidat')->name('auth.candidat.')->middleware('ip.portail')
     Route::post('/consultation', ConsultationEspaceController::class)
         ->middleware('throttle:consultation-espace')
         ->name('consultation');
+});
+
+/*
+ * Écrans d'erreur du portail apply, relayés par son serveur (secret partagé
+ * exigé par la FormRequest) : visibles dans l'administration, « Erreurs
+ * techniques ». ip.portail en tête : la limite vise le visiteur.
+ */
+Route::post('/erreurs/portail', SignalementErreurPortailController::class)
+    ->middleware(['ip.portail', 'throttle:signalement-erreurs'])
+    ->name('erreurs.portail');
+
+/*
+ * Lien court de la lettre d'accès FOAD envoyé par SMS : public, sans compte,
+ * date de naissance exigée (LiensLettreAcces). Le GET ne consomme rien : les
+ * aperçus de liens des messageries peuvent l'appeler sans dommage.
+ */
+Route::prefix('lettre-acces')->name('lettre-acces.')->middleware('ip.portail')->group(function (): void {
+    Route::get('/{jeton}', [LienLettreAccesController::class, 'show'])->middleware('throttle:lien-lettre-acces-lecture')->name('lien');
+    Route::post('/{jeton}', [LienLettreAccesController::class, 'telecharger'])->middleware('throttle:lien-lettre-acces')->name('telecharger');
 });
 
 /*
@@ -149,6 +171,11 @@ Route::prefix('applications')->name('applications.')->group(function (): void {
         Route::get('/me/emploi-du-temps', [EmploiDuTempsController::class, 'show'])
             ->middleware('ability:application:read')
             ->name('me.emploi-du-temps');
+
+        // Épreuves de l'auditeur dans les plannings d'examens publiés (spec module 4, lot 27).
+        Route::get('/me/examens', [ExamensController::class, 'index'])
+            ->middleware('ability:application:read')
+            ->name('me.examens');
 
         Route::get('/me/calendrier/communiques/{uuid}', [ParcoursController::class, 'communique'])
             ->middleware(['ability:application:read', 'throttle:30,1'])

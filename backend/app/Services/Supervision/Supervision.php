@@ -6,9 +6,14 @@ namespace App\Services\Supervision;
 
 use App\Models\AnomalieSysteme;
 use App\Models\User;
+use App\Services\Supervision\Controles\CptCoherence;
+use App\Services\Supervision\Controles\DebEchus;
 use App\Services\Supervision\Controles\DemAttente;
+use App\Services\Supervision\Controles\LmdSpecialite;
+use App\Services\Supervision\Controles\NotApresArret;
 use App\Services\Supervision\Controles\PaieEtatsBloques;
 use App\Services\Supervision\Controles\PaiRapprochement;
+use App\Services\Supervision\Controles\RcptContinuite;
 use App\Services\Supervision\Controles\ReqNonCotees;
 use App\Services\Supervision\Controles\ReqRetard;
 use App\Services\Supervision\Controles\SecComptes;
@@ -18,6 +23,9 @@ use App\Services\Supervision\Controles\SecRevue;
 use App\Services\Supervision\Controles\SecSeparation;
 use App\Services\Supervision\Controles\SysControles;
 use App\Services\Supervision\Controles\SysDestinataires;
+use App\Services\Supervision\Controles\VerCorrections;
+use App\Services\Supervision\Controles\VerNonConfirmes;
+use App\Services\Supervision\Controles\VirAttente;
 use App\Support\Journaux;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -41,8 +49,9 @@ final class Supervision
 
     /** Catalogue, dans l'ordre d'exécution ; SYS_CONTROLES en dernier (il lit les erreurs des autres). */
     public const CATALOGUE = [
-        PaiRapprochement::class, PaieEtatsBloques::class, ReqRetard::class, ReqNonCotees::class, DemAttente::class,
-        SecSeparation::class, SecComptes::class, SecConnexions::class, SecJournal::class, SecRevue::class, SysDestinataires::class, SysControles::class,
+        PaiRapprochement::class, PaieEtatsBloques::class, ReqRetard::class, ReqNonCotees::class, DemAttente::class, DebEchus::class, VerNonConfirmes::class,
+        VerCorrections::class, RcptContinuite::class, NotApresArret::class, LmdSpecialite::class,
+        CptCoherence::class, SecSeparation::class, SecComptes::class, SecConnexions::class, SecJournal::class, SecRevue::class, SysDestinataires::class, VirAttente::class, SysControles::class,
     ];
 
     public static function peutConsulter(?User $user): bool

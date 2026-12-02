@@ -9,6 +9,7 @@ use App\Filament\Navigation\GroupeNavigation;
 use App\Filament\Resources\UserResource\Pages;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\Audit\AlertesSecurite;
 use App\Services\Audit\RevueHabilitations;
 use App\Services\Audit\VerrouillageComptes;
 use App\Support\BelongsToModule;
@@ -20,6 +21,8 @@ use Filament\Support\Exceptions\Halt;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -221,6 +224,10 @@ class UserResource extends Resource
                             'two_factor_recovery_codes' => null,
                             'two_factor_confirmed_at' => null,
                         ])->save();
+                        // Lot 14d-4 : nouveau jeton de rappel et alerte au titulaire (téléphone perdu, ou usurpation).
+                        app(AlertesSecurite::class)->signaler($record, 'double authentification réinitialisée par un administrateur');
+                        activity('comptes')->causedBy(auth()->user())->performedOn($record)->event('double_authentification_reinitialisee')
+                            ->log('Double authentification réinitialisée');
 
                         Notification::make()
                             ->title('Double authentification réinitialisée')
@@ -267,9 +274,27 @@ class UserResource extends Resource
                         app(VerrouillageComptes::class)->deverrouiller($record, $auteur, (string) $data['motif']);
                         Notification::make()->title('Compte déverrouillé')->success()->send();
                     }),
-                Tables\Actions\DeleteAction::make(),
+                Tables\Actions\DeleteAction::make()
+                    ->using(fn (User $record): bool => self::supprimer($record))
+                    ->failureNotificationTitle(self::SUPPRESSION_REFUSEE),
             ])
             ->bulkActions([]);
+    }
+
+    /** Compte référencé (reprise d'ACMA, arbitrage, complément…) : la base garde ces traces (RESTRICT). */
+    public const SUPPRESSION_REFUSEE = 'Ce compte a laissé des traces (reprise d\'ACMA, arbitrage, complément…) : il ne peut pas être supprimé. Retirez-lui plutôt ses rôles.';
+
+    /** Supprime un compte, ou rend false si la base le refuse parce qu'il est référencé : jamais d'erreur 500. */
+    public static function supprimer(User $user): bool
+    {
+        try {
+            return (bool) DB::transaction(fn () => $user->delete());
+        } catch (QueryException $e) {
+            if (($e->errorInfo[0] ?? null) === '23503') {
+                return false;
+            }
+            throw $e;
+        }
     }
 
     public static function getPages(): array
