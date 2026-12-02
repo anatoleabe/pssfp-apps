@@ -202,7 +202,7 @@ describe('deux inscriptions la même année', function (): void {
         $autre = $attendue === 'gtfp' ? 'mpp' : 'gtfp';
         expect(ArchivesAcma::decision($this->{$attendue}->fresh())['code'])->toBe('admis')
             ->and(AcmaComplement::query()->where('inscription_id', $this->{$autre}->id)->count())->toBe(0);
-    })->with([['GTFP', 'gtfp'], ['gtfpl ', 'gtfp'], ['MPP', 'mpp']]);
+    })->with([['GTFP', 'gtfp'], ['gtfpl ', 'gtfp'], ["MPP\u{00A0}", 'mpp']]);
 
     it('refuse une option absente d\'ACMA ou illisible, même pour une inscription unique', function (): void {
         expect(($this->apercu)(($this->ligne)('EPGP'))['lignes'][0]['categorie'])->toBe('ambigu')

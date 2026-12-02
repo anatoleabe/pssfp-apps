@@ -288,7 +288,8 @@ final class ImportDecisionsPv
 
     private static function matricule(string $valeur): string
     {
-        return mb_strtoupper(trim($valeur));
+        // Comme à la reprise d'ACMA : espaces insécables comprises (copiées d'un PV).
+        return (string) NormalisationAcma::matricule($valeur);
     }
 
     /** Décision du PV : AD (admis), AS (autorisé à soutenir), AJ (ajourné, non admis), en sigle ou en toutes lettres ; null si illisible. */
@@ -305,7 +306,7 @@ final class ImportDecisionsPv
     /** Code d'option d'ACMA, '' si la ligne n'en donne pas, null si illisible. */
     private static function option(string $valeur): ?string
     {
-        $saisie = mb_strtoupper(trim($valeur));
+        $saisie = mb_strtoupper((string) preg_replace('/\s+/u', '', $valeur));
 
         return $saisie === '' ? '' : (self::OPTIONS[$saisie] ?? null);
     }

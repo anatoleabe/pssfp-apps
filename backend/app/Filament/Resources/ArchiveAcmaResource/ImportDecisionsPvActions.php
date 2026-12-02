@@ -128,7 +128,8 @@ final class ImportDecisionsPvActions
                     return;
                 }
                 Notification::make()->success()->title(ucfirst(self::libelleDecisions($comptes['a_transcrire'])).' enregistrée'.($comptes['a_transcrire'] > 1 ? 's' : ''))
-                    ->body($comptes['differente'] > 0 ? $comptes['differente'].' différente(s) d\'ACMA restent à arbitrer depuis la fiche de chaque dossier.' : null)
+                    ->body(trim(($comptes['differente'] > 0 ? $comptes['differente'].' différente(s) d\'ACMA restent à arbitrer depuis la fiche de chaque dossier. ' : '')
+                        .($comptes['ambigu'] > 0 ? $comptes['ambigu'].' ligne(s) sans option ou à l\'option différente d\'ACMA : complétez la colonne option et relancez l\'import.' : '')) ?: null)
                     ->send();
             });
     }
