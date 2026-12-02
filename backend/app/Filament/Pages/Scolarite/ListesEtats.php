@@ -8,7 +8,6 @@ use App\Filament\Concerns\ChecksModuleAccess;
 use App\Filament\Navigation\GroupeNavigation;
 use App\Filament\Resources\AuditeurResource\MessagesValidation;
 use App\Models\Auditeur;
-use App\Models\BaremeScolarite;
 use App\Models\User;
 use App\Services\Scolarite\CriteresListe;
 use App\Services\Scolarite\ListesAuditeurs;
@@ -22,6 +21,8 @@ use Filament\Forms\Get;
 use Filament\Forms\Set;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Support\Enums\MaxWidth;
+use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -81,7 +82,8 @@ class ListesEtats extends Page implements HasForms
                     ->options(fn (): array => ListesAuditeurs::promotions())
                     ->afterStateUpdated(fn (Set $set) => $set('specialite', null)),
                 Forms\Components\Select::make('niveau')->label('Niveau')->native(false)->live()
-                    ->options(BaremeScolarite::NIVEAUX)->placeholder('Tous les niveaux'),
+                    ->options(fn (): array => CriteresListe::niveaux())->placeholder('Tous les niveaux')
+                    ->helperText('M1 et M2 : niveau de la dernière inscription.'),
                 Forms\Components\Select::make('specialite')->label('Spécialité')->native(false)->live()
                     ->options(fn (Get $get): array => ListesAuditeurs::specialites(is_numeric($get('campagne_id')) ? (int) $get('campagne_id') : null))
                     ->placeholder('Toutes les spécialités'),
@@ -123,25 +125,68 @@ class ListesEtats extends Page implements HasForms
             ->label('Liste nominative (PDF portrait)')->icon('heroicon-o-queue-list')->color('gray');
     }
 
+    public function apercuSituationFinanciereAction(): Action
+    {
+        return $this->apercu('apercuSituationFinanciere', ListesAuditeurs::SITUATION_FINANCIERE, 'Situation financière');
+    }
+
+    public function apercuListeNominativeAction(): Action
+    {
+        return $this->apercu('apercuListeNominative', ListesAuditeurs::NOMINATIVE, 'Liste nominative');
+    }
+
     private function edition(string $nom, string $liste): Action
     {
-        return Action::make($nom)->action(function () use ($liste): ?StreamedResponse {
-            $agent = auth()->user();
-            abort_unless($agent instanceof User && $agent->can(ListesAuditeurs::PERMISSION), 403);
+        return Action::make($nom)->action(fn (): ?StreamedResponse => $this->telecharger($liste));
+    }
 
-            try {
-                $criteres = CriteresListe::depuis($this->form->getState());
-            } catch (InvalidArgumentException $e) {
-                Notification::make()->danger()->title($e->getMessage())->send();
+    /**
+     * Aperçu à l'écran (30/11/2026) : le contenu du PDF, avant de le télécharger depuis la même fenêtre. L'aperçu n'est
+     * pas journalisé (aucun fichier ne sort) ; le téléchargement l'est, comme depuis le bouton direct.
+     */
+    private function apercu(string $nom, string $liste, string $titre): Action
+    {
+        return Action::make($nom)
+            ->label('Aperçu : '.mb_strtolower($titre))
+            ->icon('heroicon-o-eye')
+            ->color('gray')
+            ->outlined()
+            ->modalHeading('Aperçu : '.mb_strtolower($titre))
+            ->modalDescription('Contenu du PDF ; la pagination est ajoutée au téléchargement.')
+            ->modalWidth(MaxWidth::SevenExtraLarge)
+            ->modalContent(function () use ($liste): View {
+                $agent = auth()->user();
+                abort_unless($agent instanceof User && $agent->can(ListesAuditeurs::PERMISSION), 403);
+                try {
+                    $criteres = CriteresListe::depuis($this->criteres);
+                } catch (InvalidArgumentException $e) {
+                    return view('filament.scolarite.apercu-liste', ['html' => null, 'erreur' => $e->getMessage()]);
+                }
 
-                return null;
-            }
-            $listes = app(ListesAuditeurs::class);
-            $contenu = $listes->editer($liste, $criteres, $agent);
+                return view('filament.scolarite.apercu-liste', ['html' => app(ListesAuditeurs::class)->html($liste, $criteres), 'erreur' => null]);
+            })
+            ->modalSubmitActionLabel('Télécharger le PDF')
+            ->modalCancelActionLabel('Fermer')
+            ->action(fn (): ?StreamedResponse => $this->telecharger($liste));
+    }
 
-            return response()->streamDownload(function () use ($contenu): void {
-                echo $contenu;
-            }, $listes->nomFichier($liste, $criteres), ['Content-Type' => 'application/pdf']);
-        });
+    private function telecharger(string $liste): ?StreamedResponse
+    {
+        $agent = auth()->user();
+        abort_unless($agent instanceof User && $agent->can(ListesAuditeurs::PERMISSION), 403);
+
+        try {
+            $criteres = CriteresListe::depuis($this->form->getState());
+        } catch (InvalidArgumentException $e) {
+            Notification::make()->danger()->title($e->getMessage())->send();
+
+            return null;
+        }
+        $listes = app(ListesAuditeurs::class);
+        $contenu = $listes->editer($liste, $criteres, $agent);
+
+        return response()->streamDownload(function () use ($contenu): void {
+            echo $contenu;
+        }, $listes->nomFichier($liste, $criteres), ['Content-Type' => 'application/pdf']);
     }
 }

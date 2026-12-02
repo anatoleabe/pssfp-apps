@@ -35,6 +35,7 @@ use App\Services\Scolarite\VirementsAnnonces;
 use App\Support\CandidatureObjectStorage;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
+use Filament\Actions\MountableAction;
 use Filament\Forms;
 use Filament\Notifications\Actions\Action as NotificationAction;
 use Filament\Notifications\Notification;
@@ -83,9 +84,12 @@ final class AuditeurActions
         return (bool) auth()->user()?->can(RecusVersements::PERMISSION_EMETTRE);
     }
 
-    public static function enregistrerVersement(): Action
+    /**
+     * Sur la fiche (action de page) et sur une ligne de la liste (action de tableau, 30/11/2026) : même geste, mêmes contrôles.
+     */
+    public static function enregistrerVersement(?MountableAction $action = null): MountableAction
     {
-        return Action::make('enregistrerVersement')
+        return ($action ?? Action::make('enregistrerVersement'))
             ->label(fn (): string => self::encaisseAvecRecu() ? 'Enregistrer et émettre le reçu' : 'Enregistrer un versement')
             ->icon('heroicon-o-banknotes')
             ->color('primary')
@@ -98,7 +102,7 @@ final class AuditeurActions
                 .(self::encaisseAvecRecu() ? ' Le reçu numéroté est émis à votre nom et l\'auditeur en est prévenu par SMS et par e-mail.' : ''))
             ->modalSubmitActionLabel(fn (): string => self::encaisseAvecRecu() ? 'Enregistrer et émettre le reçu' : 'Enregistrer')
             ->form(fn (Auditeur $record): array => MessagesValidation::appliquer(self::champsVersement(fn (): ?Auditeur => $record)))
-            ->action(function (Auditeur $record, array $data, Action $action): void {
+            ->action(function (Auditeur $record, array $data, MountableAction $action): void {
                 self::encaisserPour($record, $data, $action);
             });
     }
@@ -147,7 +151,7 @@ final class AuditeurActions
     }
 
     /** Enregistre le versement (et, pour le service financier, son reçu) sur l'inscription courante de l'auditeur. */
-    public static function encaisserPour(Auditeur $record, array $data, Action $action): void
+    public static function encaisserPour(Auditeur $record, array $data, MountableAction $action): void
     {
         try {
             self::exigerScanDepose($data['justificatif_path'] ?? null);

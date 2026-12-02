@@ -135,3 +135,42 @@ it('laisse les dossiers retirés hors de la liste, sauf si l\'agent coche la cas
     expect($journal->properties['inclure_retires'])->toBeTrue()
         ->and($journal->properties['lignes'])->toBe(2);
 });
+
+it('montre la liste à l\'écran avant le téléchargement, sans journaliser l\'aperçu', function (): void {
+    $this->actingAs(($this->compte)('scolarite_agent'));
+
+    $page = $this->livewire(ListesEtats::class)
+        ->mountAction('apercuSituationFinanciere')
+        ->assertSee('Aperçu : situation financière')
+        ->assertSee('26PAG0000')
+        // Sans les chemins du serveur (polices du PDF).
+        ->assertDontSee('file://')
+        ->assertSee('Télécharger le PDF');
+    expect(Activity::query()->where('event', 'liste_editee')->count())->toBe(0);
+
+    $page->callMountedAction()->assertFileDownloaded('situation-financiere-P14-'.now('Africa/Douala')->format('Y-m-d').'.pdf');
+    expect(Activity::query()->where('event', 'liste_editee')->count())->toBe(1);
+
+    $this->livewire(ListesEtats::class)->mountAction('apercuListeNominative')->assertSee('26PAG0000');
+});
+
+it('liste les auditeurs d\'une promotion qui ne sont pas inscrits pour l\'année en cours', function (): void {
+    config()->set('scolarite.annee_en_cours', '2026-2027');
+    $c = Candidature::factory()->forCampagne($this->anterieure)->submitted()->create([
+        'nom' => 'NonReinscrit', 'prenom' => 'Essai', 'specialite' => 'Audit et contrôle des Finances Publiques', 'statut' => Candidature::STATUT_ACCEPTE,
+        'phone_e164' => '+237699660099', 'email' => 'liste99@example.org',
+    ]);
+    $c->forceFill(['matricule' => '25PAG0099', 'rang_retenu' => 2, 'matricule_attribue_at' => now()])->save();
+    $a = Auditeur::query()->create(['candidature_id' => $c->id]);
+    InscriptionAnnuelle::factory()->create(['auditeur_id' => $a->id, 'bareme_id' => BaremeScolarite::factory()->create(['annee_academique' => '2025-2026', 'niveau' => 'M1'])->id]);
+    $this->actingAs(($this->compte)('scolarite_agent'));
+
+    $this->livewire(ListesEtats::class)
+        ->assertFormFieldExists('niveau', fn (Select $champ): bool => ($champ->getOptions()[CriteresListe::NON_INSCRITS] ?? null) === 'Non inscrits en 2026-2027')
+        ->fillForm(['campagne_id' => $this->anterieure->id, 'niveau' => CriteresListe::NON_INSCRITS])
+        ->assertSee('1 auditeur correspond à ces critères')
+        ->mountAction('apercuListeNominative')
+        ->assertSee('25PAG0099')
+        ->assertDontSee('26PAG0001')
+        ->assertSee('non inscrits en 2026-2027');
+});

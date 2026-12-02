@@ -238,7 +238,7 @@ it('numérote les semestres d\'un nouveau relevé selon la promotion, sans jamai
     // Réglage par défaut : S1 et S2 pour le M1.
     $premier = $this->withToken(($this->jeton)($this->admis))->get($url)->assertOk()->getContent();
     expect($donnees)->toHaveCount(1)
-        ->and($html($donnees[0]))->toContain('<td>S1</td>')->toContain('<td>S2</td>')->not->toContain('<td>S7</td>');
+        ->and($html($donnees[0]))->toContain('>S1</td>')->toContain('>S2</td>')->not->toContain('>S7</td>');
 
     // La promotion passe en LMD : le relevé délivré reste le même fichier, sans nouveau rendu.
     $this->admis->auditeur->candidature->campagne->update(['numerotation_semestres' => NumerotationSemestres::LMD]);
@@ -254,7 +254,7 @@ it('numérote les semestres d\'un nouveau relevé selon la promotion, sans jamai
     app('auth')->forgetGuards();
     $this->withToken(($this->jeton)($this->ajourne))->get($url)->assertOk();
     expect($donnees)->toHaveCount(2)
-        ->and($html($donnees[1]))->toContain('<td>S7</td>')->toContain('<td>S8</td>')->not->toContain('<td>S1</td>');
+        ->and($html($donnees[1]))->toContain('>S7</td>')->toContain('>S8</td>')->not->toContain('>S1</td>');
 });
 
 it('dit si le PDF présenté est bien celui délivré, sans jamais renvoyer l\'empreinte conservée', function (): void {

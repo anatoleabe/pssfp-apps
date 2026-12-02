@@ -8,6 +8,11 @@ const nextConfig = {
   transpilePackages: ['@pssfp/ui'],
   images: {
     formats: ['image/avif', 'image/webp'],
+    // Par défaut, une image optimisée n'est gardée que 60 s : chaque visite
+    // suivante la réencode, et chaque encodage AVIF retient de la mémoire
+    // native (redémarrages pm2 à 1 Go, panne du 25/11/2026). Les fichiers
+    // envoyés par l'administration ont un nom aléatoire : un jour suffit.
+    minimumCacheTTL: 86400,
     remotePatterns: [
       { protocol: 'https', hostname: 'api.pssfp.org' },
       { protocol: 'https', hostname: 'cdn.pssfp.org' },

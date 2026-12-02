@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Filament\Resources\ArchiveAcmaResource;
+use App\Filament\Resources\ArchiveAcmaResource\ImportDecisionsPvActions;
 use App\Filament\Resources\ArchiveAcmaResource\Pages\ListArchivesAcma;
 use App\Filament\Resources\ArchiveAcmaResource\Pages\ViewArchiveAcma;
 use App\Filament\Resources\ArchiveAcmaResource\RelationManagers\PaiementsRelationManager;
@@ -10,6 +11,7 @@ use App\Filament\Resources\ArchiveAcmaResource\RelationManagers\ResultatsRelatio
 use App\Filament\Resources\AuditeurResource\Pages\ViewAuditeur;
 use App\Filament\Resources\UserResource;
 use App\Filament\Resources\UserResource\Pages\EditUser;
+use App\Livewire\NotesAcmaAuditeur;
 use App\Models\AcmaComplement;
 use App\Models\AcmaDossier;
 use App\Models\AcmaInscription;
@@ -25,12 +27,16 @@ use App\Support\ModulePermissionMap;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\Support\Acma\TransitAcma;
@@ -347,4 +353,66 @@ it('présente le module en lecture seule à l\'écran des rôles, sans dérive',
     expect($permissions)->toContain('archives.consulter')->toContain('archives.completer')
         ->and(ModulePermissionMap::toLevels($permissions)['archives'])->toBe(ModulePermissionMap::LEVEL_READ)
         ->and(ModulePermissionMap::toLevels(['archives.completer'])['archives'])->toBe(ModulePermissionMap::LEVEL_NONE);
+});
+
+it('importe les décisions d\'un PV depuis l\'écran : aperçu d\'abord, puis enregistrement, réservé au responsable', function (): void {
+    $classeur = new Spreadsheet;
+    $classeur->getActiveSheet()->fromArray([['matricule', 'décision', 'moyenne'], ['90EFP011', 'admis', '12,5'], ['90EFP002', 'admis', '10'], ['90EFP999', 'admis', '']]);
+    $chemin = tempnam(sys_get_temp_dir(), 'pv').'.xlsx';
+    (new Xlsx($classeur))->save($chemin);
+    $fichier = fn () => UploadedFile::fake()->createWithContent('pv-m1.xlsx', (string) file_get_contents($chemin));
+
+    $this->actingAs($this->agent);
+    $this->livewire(ListArchivesAcma::class)->assertActionHidden('importerDecisionsPv')->assertActionHidden('modeleDecisionsPv');
+
+    $this->actingAs($this->responsable);
+    $page = $this->livewire(ListArchivesAcma::class)
+        ->callAction('importerDecisionsPv', data: [
+            'annee' => '2025-2026', 'niveau' => 'M1', 'reference' => 'PV n° 12/2026', 'motif' => 'PV de délibération signé du M1 2025-2026', 'fichier' => $fichier(),
+        ])
+        ->assertHasNoActionErrors()
+        ->assertActionMounted(ImportDecisionsPvActions::CONFIRMER)
+        ->assertSee('Aperçu : PV n° 12/2026 · 2025-2026 · M1')->assertSee('Enregistrer 1 décision')
+        ->assertSee('ligne 3 : 90EFP002')->assertSee('ligne 4 : 90EFP999')->assertSee('90EFP012');
+    expect(AcmaComplement::query()->count())->toBe(0);
+
+    $page->callMountedAction()->assertNotified('1 décision enregistrée');
+    $inscription = AcmaInscription::query()->where('cle_source', '90EFP011|2025-2026|FPTC4')->firstOrFail();
+    expect(ArchivesAcma::decision($inscription)['libelle'])->toStartWith('Admis — décision transcrite du PV n° 12/2026')
+        ->and(AcmaComplement::query()->count())->toBe(2);
+
+    $this->livewire(ListArchivesAcma::class)->callAction('modeleDecisionsPv')->assertFileDownloaded('modele-decisions-pv.xlsx');
+});
+
+it('montre les notes d\'ACMA par année et par UE sur la fiche de l\'auditeur lié, chargées après la fiche', function (): void {
+    $this->actingAs($this->agent);
+    $resultat = AcmaResultatUe::query()->whereHas('inscription', fn ($i) => $i->where('cle_source', '90EFP001|2024-2025|FPTC4'))->with('unite')->firstOrFail();
+
+    $requetes = [];
+    DB::listen(function ($q) use (&$requetes): void {
+        $requetes[] = $q->sql;
+    });
+    $this->livewire(ViewAuditeur::class, ['record' => $this->lie->getRouteKey()])->assertSee('Chargement des notes d\'ACMA');
+    expect(collect($requetes)->filter(fn (string $sql): bool => str_contains($sql, 'acma_resultats_ue')))->toBeEmpty();
+
+    $this->livewire(NotesAcmaAuditeur::class, ['auditeur' => $this->lie])
+        ->assertSee('2024-2025 · M1 (FPTC4)')->assertSee('Décision : Admis (enregistrée par ACMA)')->assertSee('Crédits acquis : 60 / 60')
+        ->assertSee((string) $resultat->unite->code_ue)->assertSee((string) $resultat->unite->intitule_fr)->assertSee('Note / 20');
+
+    $this->actingAs(($this->compte)('service_financier'));
+    $this->livewire(NotesAcmaAuditeur::class, ['auditeur' => $this->lie])->assertForbidden();
+});
+
+it('ne montre l\'aperçu d\'un import qu\'à son auteur, et refuse l\'enregistrement sinon', function (): void {
+    Cache::put('acma:import-pv:'.($jeton = (string) Str::uuid()), [
+        'utilisateur' => $this->responsable->id, 'annee' => '2025-2026', 'niveau' => 'M1', 'reference' => 'PV n° 12/2026',
+        'motif' => 'PV de délibération signé du M1 2025-2026', 'lignes' => [['ligne' => 2, 'matricule' => '90EFP011', 'decision' => 'admis', 'moyenne' => '12']],
+    ], now()->addMinutes(30));
+
+    $this->actingAs(($this->compte)('admin'));
+    $this->livewire(ListArchivesAcma::class)
+        ->mountAction(ImportDecisionsPvActions::CONFIRMER, ['jeton' => $jeton])
+        ->assertSee('L\'aperçu a expiré', false)->assertDontSee('Aperçu : PV n° 12/2026')
+        ->callMountedAction()->assertNotified('Aperçu expiré');
+    expect(AcmaComplement::query()->count())->toBe(0);
 });
