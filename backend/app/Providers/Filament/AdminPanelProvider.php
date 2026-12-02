@@ -71,7 +71,7 @@ final class AdminPanelProvider extends PanelProvider
             ->brandName('PSSFP — Administration')
             // Le lien du logo : sans adresse fixée, Filament reconstruit tout le menu (et ses pastilles)
             // pour trouver la première page, soit chaque pastille comptée deux fois par page (01/12/2026).
-            ->homeUrl(static fn (): string => Pages\Dashboard::getUrl())
+            ->homeUrl(static fn (): string => Dashboard::getUrl())
             ->brandLogo(asset('images/pssfp-logo.png'))
             ->brandLogoHeight('2.75rem')
             ->favicon(asset('favicon.ico'))
