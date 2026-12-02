@@ -488,6 +488,8 @@ export interface ResultatPublie {
   ues: ResultatUe[];
   /** null : disponible ; sinon le motif de l'indisponibilité. */
   documents: { releve_notes: string | null; attestation_reussite: string | null };
+  /** Le relevé est publié mais se demande (autorisation de l'administration). */
+  releve_a_demander?: boolean;
 }
 
 export interface MesResultats {
@@ -553,6 +555,15 @@ export interface MesRequetes {
   cibles: { ecue: string; intitule: string; session: 'normale' | 'rattrapage'; notes: ('cc' | 'assiduite' | 'examen')[] }[];
   motifs: Record<string, string>;
   documents: Record<string, string>;
+  /** Relevés et profils, délivrés sur autorisation ; `reference` désigne l'année ou la délibération. */
+  officiels?: DocumentOfficiel[];
+}
+
+export interface DocumentOfficiel {
+  type: string;
+  reference: string | null;
+  libelle: string;
+  etat: 'demandable' | 'en_cours' | 'disponible';
 }
 
 /** Requêtes de l'auditeur connecté et cibles recevables. */

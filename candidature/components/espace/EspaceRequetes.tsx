@@ -6,7 +6,7 @@ import { FormulaireRequete } from './FormulaireRequete';
 const CARTE = 'min-w-0 rounded-pssfp-card border border-[#F4EFFA] bg-white p-6 shadow-pssfp-soft md:p-7';
 
 /** « Mes requêtes » : dépôt, puis suivi étape par étape (D27). */
-export function EspaceRequetes({ donnees, consultation, message }: { donnees: MesRequetes; consultation: boolean; message: 'annulee' | 'erreur' | null }): JSX.Element {
+export function EspaceRequetes({ donnees, consultation, message, documentChoisi }: { donnees: MesRequetes; consultation: boolean; message: 'annulee' | 'erreur' | null; documentChoisi?: string }): JSX.Element {
   const t = useTranslations('espace.requetes');
 
   return (
@@ -20,7 +20,7 @@ export function EspaceRequetes({ donnees, consultation, message }: { donnees: Me
           <h2 id="nouvelle-requete" className="mt-1 font-heading text-pssfp-h3 font-bold text-[#1A1A1A]">{t('nouvelle')}</h2>
           <p className="mt-2 text-sm text-[#3C3C3C]">{t('aide')}</p>
           <div className="mt-5">
-            <FormulaireRequete options={donnees} />
+            <FormulaireRequete options={donnees} documentChoisi={documentChoisi} />
           </div>
         </section>
       )}

@@ -1262,7 +1262,8 @@
       "attestation": "Attestation de réussite (PDF)",
       "certificatTitre": "Certificat de scolarité",
       "certificat": "Certificat de scolarité de l'année en cours (PDF)",
-      "erreurDocument": "Le document n'a pas pu être délivré. Réessayez ; si le problème persiste, rapprochez-vous de la scolarité."
+      "erreurDocument": "Le document n'a pas pu être délivré. Réessayez ; si le problème persiste, rapprochez-vous de la scolarité.",
+      "demanderReleve": "Demander le relevé"
     },
     "requetes": {
       "eyebrow": "Mes requêtes",
@@ -1302,7 +1303,10 @@
         "envoi": "Envoi…",
         "erreur": "La requête n'a pas pu être enregistrée. Réessayez.",
         "accuse": "Requête enregistrée. Accusé de réception n° {numero}.",
-        "empreinte": "Empreinte du dépôt : {empreinte}"
+        "empreinte": "Empreinte du dépôt : {empreinte}",
+        "officiels": "Relevés et profils (sur autorisation)",
+        "autresDocuments": "Autres documents",
+        "officielsAide": "Un relevé ou un profil est délivré après autorisation de l'administration. Vous le téléchargez ensuite ici."
       }
     },
     "memoire": {

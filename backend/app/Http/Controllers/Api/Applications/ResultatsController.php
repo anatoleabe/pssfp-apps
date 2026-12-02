@@ -64,6 +64,9 @@ final class ResultatsController extends Controller
                 'mgp' => $r->mgp === null ? null : (float) $r->mgp,
                 'mention' => $r->mention,
                 'ues' => $this->resultats->ues($r),
+                // Publié et en règle, mais pas encore autorisé : le portail propose la demande.
+                'releve_a_demander' => $this->documents->indisponibilite(DocumentDelivre::RELEVE, $auditeur, $r->deliberation) === null
+                    && $this->demandes->releveAutorise($auditeur, $r->deliberation) === null,
                 'documents' => [
                     'releve_notes' => $this->documents->indisponibilite(DocumentDelivre::RELEVE, $auditeur, $r->deliberation)
                         ?? ($this->demandes->releveAutorise($auditeur, $r->deliberation) === null ? self::RELEVE_SUR_DEMANDE : null),

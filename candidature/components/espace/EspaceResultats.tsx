@@ -1,5 +1,6 @@
 import { useTranslations } from 'next-intl';
-import { Download } from 'lucide-react';
+import { Download, FileText } from 'lucide-react';
+import { Link } from '@/navigation';
 import type { MesResultats, ResultatPublie } from '@/lib/api/client';
 
 const CARTE = 'min-w-0 rounded-pssfp-card border border-[#F4EFFA] bg-white p-6 shadow-pssfp-soft md:p-7';
@@ -101,7 +102,15 @@ function Resultat({ r }: { r: ResultatPublie }): JSX.Element {
             {semestre === null ? t('releve') : t('releveSemestre')}
           </a>
         ) : (
-          <p className="text-sm text-[#3C3C3C]" data-testid="doc-releve-indisponible">{r.documents.releve_notes}</p>
+          <div className="grid gap-2">
+            <p className="text-sm text-[#3C3C3C]" data-testid="doc-releve-indisponible">{r.documents.releve_notes}</p>
+            {r.releve_a_demander && (
+              <Link href={`/dossier/requetes?releve=${r.deliberation}`} className={`${LIEN} w-fit`} data-testid="doc-releve-demander">
+                <FileText size={16} aria-hidden="true" />
+                {t('demanderReleve')}
+              </Link>
+            )}
+          </div>
         )}
         {semestre !== null ? null : r.documents.attestation_reussite === null ? (
           <a href={`/dossier/documents-officiels/attestation_reussite?deliberation=${r.deliberation}`} className={LIEN} data-testid="doc-attestation">

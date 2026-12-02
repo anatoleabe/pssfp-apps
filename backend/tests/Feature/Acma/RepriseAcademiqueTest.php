@@ -450,7 +450,10 @@ it('se défait et se refait, mais refuse d\'être défaite une fois l\'archive g
     $releves = require database_path('migrations/2026_12_23_100000_releves_historiques_acma.php');
     // Profil académique, étape 4 : les profils délivrés référencent les dossiers d'archive.
     $profils = require database_path('migrations/2026_12_24_100000_profils_academiques_documents.php');
+    // Étape 5 : les demandes de relevé référencent les inscriptions d'archive.
+    $demandes = require database_path('migrations/2026_12_26_100000_requetes_documents_officiels.php');
 
+    $demandes->down();
     $profils->down();
     $releves->down();
     $reinscriptions->down();
@@ -468,6 +471,7 @@ it('se défait et se refait, mais refuse d\'être défaite une fois l\'archive g
     $reinscriptions->up();
     $releves->up();
     $profils->up();
+    $demandes->up();
     expect(Schema::hasTable('acma_versions_notes'))->toBeTrue()->and(Schema::hasTable('acma_documents'))->toBeTrue()
         ->and(Schema::hasColumn('acma_dossiers', 'mobile_source'))->toBeTrue();
 

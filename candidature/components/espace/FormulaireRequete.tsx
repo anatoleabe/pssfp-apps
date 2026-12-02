@@ -3,7 +3,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import { useRouter } from '@/navigation';
-import type { MesRequetes } from '@/lib/api/client';
+import type { DocumentOfficiel, MesRequetes } from '@/lib/api/client';
 
 const CHAMP = 'mt-1 block w-full min-h-11 rounded-pssfp-button border border-[#D9D2E3] bg-white px-3 py-2 text-[#1A1A1A] focus:border-[#4A2E67] focus:outline-none focus:ring-2 focus:ring-[#4A2E67]';
 const LIBELLE = 'block text-sm font-semibold text-[#1A1A1A]';
@@ -13,11 +13,18 @@ interface Accuse {
   empreinte: string;
 }
 
+/** Valeur du choix : le type, puis la référence s'il y en a une. */
+function cleOfficiel(d: DocumentOfficiel): string {
+  return d.reference === null ? d.type : `${d.type}|${d.reference}`;
+}
+
 /** Dépôt d'une requête de note ou d'une demande de document, avec pièces (PDF, JPEG, PNG, 5 Mo). */
-export function FormulaireRequete({ options }: { options: MesRequetes }): JSX.Element {
+export function FormulaireRequete({ options, documentChoisi }: { options: MesRequetes; documentChoisi?: string }): JSX.Element {
   const t = useTranslations('espace.requetes.formulaire');
   const router = useRouter();
-  const [type, setType] = useState<'note' | 'document'>(options.cibles.length > 0 ? 'note' : 'document');
+  const officiels = useMemo(() => (options.officiels ?? []).filter((d) => d.etat === 'demandable'), [options.officiels]);
+  const preselection = officiels.some((d) => cleOfficiel(d) === documentChoisi) ? documentChoisi : undefined;
+  const [type, setType] = useState<'note' | 'document'>(options.cibles.length > 0 && !preselection ? 'note' : 'document');
   const [cible, setCible] = useState<string>('');
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -32,6 +39,14 @@ export function FormulaireRequete({ options }: { options: MesRequetes }): JSX.El
     if (type === 'note' && choisie) {
       form.set('ecue', choisie.ecue);
       form.set('session', choisie.session);
+    }
+    if (type === 'document') {
+      // Un relevé porte sa référence (année ou délibération) à la suite de son type.
+      const [typeDocument = '', reference] = String(form.get('type_document') ?? '').split('|');
+      form.set('type_document', typeDocument);
+      if (reference) {
+        form.set('reference', reference);
+      }
     }
     form.delete('cible');
     setEnvoi(true);
@@ -113,11 +128,21 @@ export function FormulaireRequete({ options }: { options: MesRequetes }): JSX.El
       ) : (
         <label className={LIBELLE}>
           {t('document')}
-          <select name="type_document" required className={CHAMP}>
-            {Object.entries(options.documents).map(([cle, libelle]) => (
-              <option key={cle} value={cle}>{libelle}</option>
-            ))}
+          <select name="type_document" required className={CHAMP} defaultValue={preselection} aria-describedby={officiels.length > 0 ? 'document-aide' : undefined}>
+            {officiels.length > 0 && (
+              <optgroup label={t('officiels')}>
+                {officiels.map((d) => (
+                  <option key={cleOfficiel(d)} value={cleOfficiel(d)}>{d.libelle}</option>
+                ))}
+              </optgroup>
+            )}
+            <optgroup label={t('autresDocuments')}>
+              {Object.entries(options.documents).map(([cle, libelle]) => (
+                <option key={cle} value={cle}>{libelle}</option>
+              ))}
+            </optgroup>
           </select>
+          {officiels.length > 0 && <span id="document-aide" className="mt-1 block text-xs font-normal text-[#5C5C5C]">{t('officielsAide')}</span>}
         </label>
       )}
 

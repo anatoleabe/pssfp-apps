@@ -319,7 +319,8 @@ it('ne délivre plus le relevé sans demande autorisée', function (): void {
     $motif = 'Le relevé de notes se demande dans « Mes requêtes » : il apparaîtra ici après autorisation.';
 
     $this->withToken(($this->jeton)($this->admis))->get($url)->assertStatus(409)->assertJsonPath('message', $motif);
-    $this->withToken(($this->jeton)($this->admis))->getJson('/v1/applications/me/resultats')->assertJsonPath('data.resultats.0.documents.releve_notes', $motif);
+    $this->withToken(($this->jeton)($this->admis))->getJson('/v1/applications/me/resultats')->assertJsonPath('data.resultats.0.documents.releve_notes', $motif)
+        ->assertJsonPath('data.resultats.0.releve_a_demander', true);
     $requete = ($this->demander)($this->admis);
     $this->withToken(($this->jeton)($this->admis))->get($url)->assertStatus(409);
     expect(DocumentDelivre::query()->where('type', DocumentDelivre::RELEVE)->count())->toBe(0)
@@ -327,7 +328,8 @@ it('ne délivre plus le relevé sans demande autorisée', function (): void {
 
     app(DemandesOfficielles::class)->autoriser($requete, $this->admin);
     $this->withToken(($this->jeton)($this->admis))->get($url)->assertOk();
-    $this->withToken(($this->jeton)($this->admis))->getJson('/v1/applications/me/resultats')->assertJsonPath('data.resultats.0.documents.releve_notes', null);
+    $this->withToken(($this->jeton)($this->admis))->getJson('/v1/applications/me/resultats')->assertJsonPath('data.resultats.0.documents.releve_notes', null)
+        ->assertJsonPath('data.resultats.0.releve_a_demander', false);
 });
 
 it('dépose par l\'API, montre l\'état de chaque document et le télécharge par la requête', function (): void {

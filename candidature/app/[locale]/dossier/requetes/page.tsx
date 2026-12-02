@@ -14,7 +14,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t('requetes'), robots: { index: false, follow: false } };
 }
 
-export default async function RequetesPage({ searchParams }: { searchParams: { annulee?: string; erreur?: string } }): Promise<JSX.Element> {
+export default async function RequetesPage({ searchParams }: { searchParams: { annulee?: string; erreur?: string; releve?: string } }): Promise<JSX.Element> {
   const { candidature, scolarite, consultation } = await chargerEspaceAuditeur();
   const token = await getCandidatToken();
   const donnees = token ? await getMyRequetes(token) : null;
@@ -28,7 +28,7 @@ export default async function RequetesPage({ searchParams }: { searchParams: { a
 
   return (
     <EspaceGabarit candidature={candidature} scolarite={scolarite} rubrique="requetes">
-      <EspaceRequetes donnees={donnees.data} consultation={consultation} message={message} />
+      <EspaceRequetes donnees={donnees.data} consultation={consultation} message={message} documentChoisi={searchParams.releve ? `releve_notes|${searchParams.releve}` : undefined} />
     </EspaceGabarit>
   );
 }
