@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Auditeur;
 use App\Models\Deliberation;
 use App\Models\DocumentDelivre;
+use App\Models\Requete;
 use App\Models\ResultatAnnuel;
 use App\Services\Lmd\DemandesOfficielles;
 use App\Services\Lmd\DocumentsOfficiels;
@@ -46,6 +47,8 @@ final class ResultatsController extends Controller
         // Spec lot 25 : le certificat est délivré par la scolarité ; l'auditeur ne retrouve que celui qui l'a été.
         $certificat = $this->documents->certificatDelivre($auditeur) === null ? self::CERTIFICAT_SUR_DEMANDE : null;
 
+        $etats = collect($this->demandes->demandables($auditeur))->where('type', Requete::RELEVE)->pluck('etat', 'reference');
+
         return response()->json(['data' => [
             'resultats' => $this->resultats->publies($auditeur)->map(fn (ResultatAnnuel $r): array => [
                 'deliberation' => $r->deliberation->uuid,
@@ -64,9 +67,9 @@ final class ResultatsController extends Controller
                 'mgp' => $r->mgp === null ? null : (float) $r->mgp,
                 'mention' => $r->mention,
                 'ues' => $this->resultats->ues($r),
-                // Publié et en règle, mais pas encore autorisé : le portail propose la demande.
-                'releve_a_demander' => $this->documents->indisponibilite(DocumentDelivre::RELEVE, $auditeur, $r->deliberation) === null
-                    && $this->demandes->releveAutorise($auditeur, $r->deliberation) === null,
+                // Publié et en règle : le portail propose la demande, ou dit qu'elle est en cours.
+                'releve_demande' => $this->documents->indisponibilite(DocumentDelivre::RELEVE, $auditeur, $r->deliberation) === null
+                    ? ($etats[$r->deliberation->uuid] ?? null) : null,
                 'documents' => [
                     'releve_notes' => $this->documents->indisponibilite(DocumentDelivre::RELEVE, $auditeur, $r->deliberation)
                         ?? ($this->demandes->releveAutorise($auditeur, $r->deliberation) === null ? self::RELEVE_SUR_DEMANDE : null),

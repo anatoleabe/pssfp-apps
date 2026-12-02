@@ -1263,7 +1263,9 @@
       "certificatTitre": "Certificat de scolarité",
       "certificat": "Certificat de scolarité de l'année en cours (PDF)",
       "erreurDocument": "Le document n'a pas pu être délivré. Réessayez ; si le problème persiste, rapprochez-vous de la scolarité.",
-      "demanderReleve": "Demander le relevé"
+      "demanderReleve": "Demander le relevé",
+      "releveSurDemande": "Le relevé de notes se demande ; il apparaît ici après autorisation de l'administration.",
+      "releveEnCours": "Votre demande de relevé est en cours. Le relevé apparaîtra ici après autorisation."
     },
     "requetes": {
       "eyebrow": "Mes requêtes",
@@ -1306,7 +1308,9 @@
         "empreinte": "Empreinte du dépôt : {empreinte}",
         "officiels": "Relevés et profils (sur autorisation)",
         "autresDocuments": "Autres documents",
-        "officielsAide": "Un relevé ou un profil est délivré après autorisation de l'administration. Vous le téléchargez ensuite ici."
+        "officielsAide": "Un relevé ou un profil est délivré après autorisation de l'administration. Vous le téléchargez ensuite ici.",
+        "choisirDocument": "Choisir le document",
+        "documentIndisponible": "Ce document ne peut pas être demandé pour le moment, ou sa demande est déjà en cours."
       }
     },
     "memoire": {

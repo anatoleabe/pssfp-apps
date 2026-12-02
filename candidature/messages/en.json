@@ -1263,7 +1263,9 @@
       "certificatTitre": "Certificate of enrolment",
       "certificat": "Certificate of enrolment for the current year (PDF)",
       "erreurDocument": "The document could not be issued. Please try again; if the problem persists, contact the registry.",
-      "demanderReleve": "Request the transcript"
+      "demanderReleve": "Request the transcript",
+      "releveSurDemande": "The transcript is issued on request; it appears here once the administration authorises it.",
+      "releveEnCours": "Your transcript request is in progress. The transcript will appear here once authorised."
     },
     "requetes": {
       "eyebrow": "My requests",
@@ -1306,7 +1308,9 @@
         "empreinte": "Filing fingerprint: {empreinte}",
         "officiels": "Transcripts and profiles (upon authorisation)",
         "autresDocuments": "Other documents",
-        "officielsAide": "A transcript or profile is issued once the administration authorises it. You can then download it here."
+        "officielsAide": "A transcript or profile is issued once the administration authorises it. You can then download it here.",
+        "choisirDocument": "Choose the document",
+        "documentIndisponible": "This document cannot be requested right now, or a request is already in progress."
       }
     },
     "memoire": {

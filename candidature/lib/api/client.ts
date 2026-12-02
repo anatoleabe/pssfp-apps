@@ -488,8 +488,8 @@ export interface ResultatPublie {
   ues: ResultatUe[];
   /** null : disponible ; sinon le motif de l'indisponibilité. */
   documents: { releve_notes: string | null; attestation_reussite: string | null };
-  /** Le relevé est publié mais se demande (autorisation de l'administration). */
-  releve_a_demander?: boolean;
+  /** Demande du relevé (autorisation de l'administration) ; null s'il n'est pas délivrable aujourd'hui. */
+  releve_demande?: 'demandable' | 'en_cours' | 'disponible' | null;
 }
 
 export interface MesResultats {

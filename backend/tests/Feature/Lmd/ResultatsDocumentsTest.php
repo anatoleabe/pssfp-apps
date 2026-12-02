@@ -320,16 +320,17 @@ it('ne délivre plus le relevé sans demande autorisée', function (): void {
 
     $this->withToken(($this->jeton)($this->admis))->get($url)->assertStatus(409)->assertJsonPath('message', $motif);
     $this->withToken(($this->jeton)($this->admis))->getJson('/v1/applications/me/resultats')->assertJsonPath('data.resultats.0.documents.releve_notes', $motif)
-        ->assertJsonPath('data.resultats.0.releve_a_demander', true);
+        ->assertJsonPath('data.resultats.0.releve_demande', 'demandable');
     $requete = ($this->demander)($this->admis);
     $this->withToken(($this->jeton)($this->admis))->get($url)->assertStatus(409);
+    $this->withToken(($this->jeton)($this->admis))->getJson('/v1/applications/me/resultats')->assertJsonPath('data.resultats.0.releve_demande', 'en_cours');
     expect(DocumentDelivre::query()->where('type', DocumentDelivre::RELEVE)->count())->toBe(0)
         ->and($requete->statut)->toBe('en_traitement')->and($requete->agent_id)->toBeNull();
 
     app(DemandesOfficielles::class)->autoriser($requete, $this->admin);
     $this->withToken(($this->jeton)($this->admis))->get($url)->assertOk();
     $this->withToken(($this->jeton)($this->admis))->getJson('/v1/applications/me/resultats')->assertJsonPath('data.resultats.0.documents.releve_notes', null)
-        ->assertJsonPath('data.resultats.0.releve_a_demander', false);
+        ->assertJsonPath('data.resultats.0.releve_demande', 'disponible');
 });
 
 it('dépose par l\'API, montre l\'état de chaque document et le télécharge par la requête', function (): void {

@@ -24,12 +24,18 @@ export function FormulaireRequete({ options, documentChoisi }: { options: MesReq
   const router = useRouter();
   const officiels = useMemo(() => (options.officiels ?? []).filter((d) => d.etat === 'demandable'), [options.officiels]);
   const preselection = officiels.some((d) => cleOfficiel(d) === documentChoisi) ? documentChoisi : undefined;
-  const [type, setType] = useState<'note' | 'document'>(options.cibles.length > 0 && !preselection ? 'note' : 'document');
+  const [type, setType] = useState<'note' | 'document'>(options.cibles.length > 0 && !documentChoisi ? 'note' : 'document');
+  // Contrôlé, avec un choix vide : après un dépôt, aucun autre document ne reste choisi par défaut.
+  const [documentDemande, setDocumentDemande] = useState<string>(preselection ?? '');
   const [cible, setCible] = useState<string>('');
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
   const [accuse, setAccuse] = useState<Accuse | null>(null);
   const choisie = useMemo(() => options.cibles.find((c) => `${c.ecue}|${c.session}` === cible), [cible, options.cibles]);
+
+  const autres = Object.entries(options.documents).map(([cle, libelle]) => (
+    <option key={cle} value={cle} lang="fr">{libelle}</option>
+  ));
 
   async function deposer(e: FormEvent<HTMLFormElement>): Promise<void> {
     e.preventDefault();
@@ -60,6 +66,7 @@ export function FormulaireRequete({ options, documentChoisi }: { options: MesReq
       setAccuse(payload.data);
       e.currentTarget?.reset();
       setCible('');
+      setDocumentDemande('');
       router.refresh();
     } catch {
       setErreur(t('erreur'));
@@ -126,24 +133,26 @@ export function FormulaireRequete({ options, documentChoisi }: { options: MesReq
           </div>
         </>
       ) : (
-        <label className={LIBELLE}>
-          {t('document')}
-          <select name="type_document" required className={CHAMP} defaultValue={preselection} aria-describedby={officiels.length > 0 ? 'document-aide' : undefined}>
-            {officiels.length > 0 && (
-              <optgroup label={t('officiels')}>
-                {officiels.map((d) => (
-                  <option key={cleOfficiel(d)} value={cleOfficiel(d)}>{d.libelle}</option>
-                ))}
-              </optgroup>
-            )}
-            <optgroup label={t('autresDocuments')}>
-              {Object.entries(options.documents).map(([cle, libelle]) => (
-                <option key={cle} value={cle}>{libelle}</option>
-              ))}
-            </optgroup>
-          </select>
-          {officiels.length > 0 && <span id="document-aide" className="mt-1 block text-xs font-normal text-[#5C5C5C]">{t('officielsAide')}</span>}
-        </label>
+        <div>
+          <label className={LIBELLE}>
+            {t('document')}
+            <select name="type_document" required className={CHAMP} value={documentDemande} onChange={(e) => setDocumentDemande(e.target.value)} aria-describedby={officiels.length > 0 ? 'document-aide' : undefined}>
+              <option value="">{t('choisirDocument')}</option>
+              {officiels.length > 0 ? (
+                <>
+                  <optgroup label={t('officiels')}>
+                    {officiels.map((d) => (
+                      <option key={cleOfficiel(d)} value={cleOfficiel(d)} lang="fr">{d.libelle}</option>
+                    ))}
+                  </optgroup>
+                  <optgroup label={t('autresDocuments')}>{autres}</optgroup>
+                </>
+              ) : autres}
+            </select>
+          </label>
+          {officiels.length > 0 && <p id="document-aide" className="mt-1 text-xs text-[#5C5C5C]">{t('officielsAide')}</p>}
+          {documentChoisi && !preselection && !accuse && <p role="status" className="mt-1 text-sm text-[#3C3C3C]">{t('documentIndisponible')}</p>}
+        </div>
       )}
 
       <label className={LIBELLE}>
@@ -156,7 +165,7 @@ export function FormulaireRequete({ options, documentChoisi }: { options: MesReq
         <span className="mt-1 block text-xs font-normal text-[#5C5C5C]">{t('piecesAide')}</span>
       </label>
 
-      <button type="submit" disabled={envoi || (type === 'note' && !choisie)}
+      <button type="submit" disabled={envoi || (type === 'note' ? !choisie : documentDemande === '')}
         className="inline-flex min-h-11 w-fit items-center rounded-pssfp-button bg-[#4A2E67] px-6 font-semibold text-white transition-colors hover:bg-[#3A2452] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4A2E67] focus-visible:ring-offset-2 disabled:opacity-50">
         {envoi ? t('envoi') : t('deposer')}
       </button>
