@@ -546,6 +546,8 @@ export interface MaRequete {
   note_retenue: number | null;
   motif_decision: string | null;
   document_disponible: boolean;
+  /** Pourquoi un document autorisé n'est plus remis (révoqué, échéance en retard) ; null sinon. */
+  document_motif?: string | null;
   etapes: RequeteEtape[];
 }
 

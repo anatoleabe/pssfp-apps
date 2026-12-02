@@ -41,7 +41,7 @@ final class RequetesController extends Controller
         }
 
         return response()->json(['data' => [
-            'requetes' => Requete::query()->where('auditeur_id', $auditeur->id)->with(['ecue', 'evenements', 'deliberation.parcours', 'acmaInscription'])->latest('id')->get()
+            'requetes' => Requete::query()->where('auditeur_id', $auditeur->id)->with(['ecue', 'evenements', 'deliberation.parcours', 'acmaInscription.dossier', 'documentDelivre', 'auditeur'])->latest('id')->get()
                 ->map(fn (Requete $r): array => [
                     'id' => $r->uuid,
                     'numero' => $r->numero,
@@ -55,7 +55,8 @@ final class RequetesController extends Controller
                     'mention' => $r->statut === 'appliquee' || $r->statut === 'cloturee' ? $r->mention : null,
                     'note_retenue' => $r->statut === 'appliquee' && $r->note_retenue !== null ? (float) $r->note_retenue : null,
                     'motif_decision' => in_array($r->statut, ['irrecevable', 'rejetee', 'cloturee', 'appliquee'], true) ? $r->decision_motif : null,
-                    'document_disponible' => $r->statut === 'document_disponible',
+                    'document_disponible' => $r->statut === 'document_disponible' && $this->officielles->motifIndisponible($r) === null,
+                    'document_motif' => $this->officielles->motifIndisponible($r),
                     'etapes' => $r->evenements->where('visible_auditeur', true)->map(fn (RequeteEvenement $e): array => [
                         'statut' => $e->statut, 'libelle' => $e->libelle, 'le' => $e->created_at?->timezone('Africa/Douala')->toIso8601String(),
                     ])->values()->all(),

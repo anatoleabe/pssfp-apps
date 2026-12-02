@@ -10,6 +10,8 @@ use App\Filament\Navigation\GroupeNavigation;
 use App\Filament\Resources\RequeteResource\Pages;
 use App\Models\Requete;
 use App\Models\RequetePiece;
+use App\Models\User;
+use App\Policies\RequetePolicy;
 use App\Services\Lmd\PermissionsLmd;
 use App\Support\BelongsToModule;
 use Filament\Infolists;
@@ -37,6 +39,15 @@ class RequeteResource extends Resource
     protected static ?string $navigationGroup = GroupeNavigation::EVALUATIONS;
 
     protected static ?int $navigationSort = 60;
+
+    /** @return Builder<Requete> */
+    public static function getEloquentQuery(): Builder
+    {
+        $user = auth()->user();
+
+        return parent::getEloquentQuery()->when($user instanceof User && ! RequetePolicy::accesComplet($user),
+            fn (Builder $q) => $q->whereIn('type_document', array_keys(Requete::OFFICIELS)));
+    }
 
     public static function getNavigationBadge(): ?string
     {

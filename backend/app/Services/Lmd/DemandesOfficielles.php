@@ -26,6 +26,8 @@ final class DemandesOfficielles
     /** À partir de cette année, les résultats viennent de la plateforme (R1) : jamais de l'archive. */
     private const PREMIERE_ANNEE_PLATEFORME = '2026-2027';
 
+    private const SORTI = 'Aucun document n\'est délivré à un auditeur sorti de la formation (abandon ou exclusion).';
+
     public function __construct(
         private readonly ResultatsAuditeur $resultats,
         private readonly DocumentsOfficiels $officiels,
@@ -75,6 +77,9 @@ final class DemandesOfficielles
      */
     public function recevabilite(Auditeur $auditeur, string $type, ?string $reference): array
     {
+        if (in_array($auditeur->statut, Auditeur::STATUTS_SORTIS, true)) {
+            throw new InvalidArgumentException(self::SORTI);
+        }
         $demande = collect($this->demandables($auditeur))->first(fn (array $d): bool => $d['type'] === $type && $d['reference'] === $reference);
         if ($demande === null) {
             throw new InvalidArgumentException('Ce document ne peut pas être demandé.');
@@ -104,6 +109,13 @@ final class DemandesOfficielles
 
         return DB::transaction(function () use ($requete, $auteur): DocumentDelivre {
             $r = $this->enAttente($requete);
+            if (in_array($r->auditeur->statut, Auditeur::STATUTS_SORTIS, true)) {
+                throw new InvalidArgumentException(self::SORTI);
+            }
+            // Une rectification arrêtée au même moment attend : elle révoquera ce relevé, ou nous verrons la délibération rectifiée.
+            if ($r->deliberation_id !== null) {
+                $r->setRelation('deliberation', Deliberation::query()->lockForUpdate()->findOrFail($r->deliberation_id));
+            }
             $document = match ($r->type_document) {
                 Requete::RELEVE => $this->officiels->obtenir(DocumentDelivre::RELEVE, $r->auditeur, $r->deliberation, $auteur),
                 Requete::RELEVE_ARCHIVE => $this->releveArchive($r, $auteur),
@@ -145,16 +157,27 @@ final class DemandesOfficielles
         if ($document->estRevoque()) {
             throw new InvalidArgumentException('Ce document a été remplacé ou révoqué : faites une nouvelle demande.');
         }
-        $auditeur = $requete->auditeur;
-        if (in_array($auditeur->statut, Auditeur::STATUTS_SORTIS, true)) {
-            throw new InvalidArgumentException('Aucun document n\'est délivré à un auditeur sorti de la formation (abandon ou exclusion).');
-        }
-        $inscription = $auditeur->inscriptionCourante()->first();
-        if ($inscription !== null && ! $this->officiels->enRegle($inscription)) {
-            throw new InvalidArgumentException('Une échéance de vos frais de scolarité est en retard : rapprochez-vous de la scolarité.');
+        $motif = $this->motifRetenue($requete);
+        if ($motif !== null) {
+            throw new InvalidArgumentException($motif);
         }
 
         return $document;
+    }
+
+    /** Motif pour lequel le document autorisé n'est plus remis, ou null. Null aussi pour une demande non autorisée. */
+    public function motifIndisponible(Requete $requete): ?string
+    {
+        if (! $requete->estOfficielle() || $requete->statut !== 'document_disponible') {
+            return null;
+        }
+        try {
+            $this->document($requete);
+        } catch (InvalidArgumentException $e) {
+            return $e->getMessage();
+        }
+
+        return null;
     }
 
     /** Demande autorisée du relevé de cette délibération, au document encore en vigueur. */
@@ -163,6 +186,34 @@ final class DemandesOfficielles
         return Requete::query()->where('auditeur_id', $auditeur->id)->where('type_document', Requete::RELEVE)->where('deliberation_id', $d->id)
             ->where('statut', 'document_disponible')->whereHas('documentDelivre', fn ($q) => $q->whereNull('revoque_at'))
             ->with('documentDelivre')->latest('id')->first();
+    }
+
+    /** Mêmes conditions qu'à la délivrance : le relevé suit l'inscription de son année, les autres l'inscription en cours. */
+    private function motifRetenue(Requete $requete): ?string
+    {
+        $auditeur = $requete->auditeur;
+        if ($requete->type_document === Requete::RELEVE) {
+            return $this->officiels->indisponibilite(DocumentDelivre::RELEVE, $auditeur, $requete->deliberation);
+        }
+        if (in_array($auditeur->statut, Auditeur::STATUTS_SORTIS, true)) {
+            return self::SORTI;
+        }
+        // Un rapprochement corrigé depuis la délivrance retire à l'auditeur l'année d'un autre.
+        if ($requete->type_document === Requete::RELEVE_ARCHIVE && ! $this->archiveRattachee($requete)) {
+            return 'Ce document n\'est plus disponible : rapprochez-vous de la scolarité.';
+        }
+        $inscription = $auditeur->inscriptionCourante()->first();
+
+        return $inscription !== null && ! $this->officiels->enRegle($inscription)
+            ? 'Une échéance de vos frais de scolarité est en retard : rapprochez-vous de la scolarité.' : null;
+    }
+
+    private function archiveRattachee(Requete $requete): bool
+    {
+        $inscription = $requete->acmaInscription;
+
+        return $inscription !== null && $inscription->retire_de_la_source_at === null
+            && $inscription->dossier?->retire_de_la_source_at === null && $inscription->dossier?->auditeur_id === $requete->auditeur_id;
     }
 
     private function enAttente(Requete $requete): Requete
@@ -178,7 +229,7 @@ final class DemandesOfficielles
     private function releveArchive(Requete $r, User $auteur): DocumentDelivre
     {
         // Le rapprochement a pu être arbitré depuis le dépôt : l'année doit toujours être celle de cet auditeur.
-        if ($r->acmaInscription?->dossier?->auditeur_id !== $r->auditeur_id) {
+        if (! $this->archiveRattachee($r)) {
             throw new InvalidArgumentException('Cette année d\'archive n\'est plus rattachée à cet auditeur : refusez la demande.');
         }
 

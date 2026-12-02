@@ -40,6 +40,7 @@ export function EspaceRequetes({ donnees, consultation, message, documentChoisi 
                 <p className="mt-1 font-mono text-xs text-[#5C3A7E]">{r.numero}</p>
                 {r.note_retenue !== null && <p className="mt-2 text-sm text-[#1A1A1A]">{t('noteCorrigee', { note: r.note_retenue.toLocaleString('fr-FR', { minimumFractionDigits: 2 }) })}</p>}
                 {r.motif_decision && <p className="mt-2 text-sm text-[#3C3C3C]">{t('decision', { motif: r.motif_decision })}</p>}
+                {r.document_motif && <p lang="fr" className="mt-2 text-sm text-[#3C3C3C]">{r.document_motif}</p>}
                 <ol className="mt-3 border-l-2 border-[#F4EFFA] pl-4 text-sm text-[#3C3C3C]">
                   {r.etapes.map((e, i) => (
                     <li key={`${e.statut}-${i}`} className="py-1">

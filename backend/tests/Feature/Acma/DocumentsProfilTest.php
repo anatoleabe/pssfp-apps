@@ -181,4 +181,12 @@ it('délivre sur demande le relevé d\'une année d\'archive, jamais celui d\'un
     ($this->geler)();
     $document = app(DemandesOfficielles::class)->autoriser($requete, $this->admin);
     expect($document->type)->toBe(DocumentDelivre::RELEVE_HISTORIQUE)->and($document->acma_inscription_id)->toBe($m1->id);
+
+    // Le rapprochement est corrigé : l'auditeur ne télécharge plus l'année d'un autre, et son profil est révoqué.
+    app(ArchivesAcma::class)->transcrireDecision(($this->m2)(), 'autorise_soutenir', '12,40', false, 'PV n° 4/2026', 'PV de délibération signé du M2', $this->responsable);
+    $profil = $this->service->obtenir(DocumentDelivre::PROFIL_SYNTHETIQUE, $this->lie, $this->admin);
+    expect(app(DemandesOfficielles::class)->document($requete->refresh())->id)->toBe($document->id);
+    app(ArchivesAcma::class)->arbitrer($m1->dossier, 'non_lie', null, 'Personne différente, homonyme', $this->admin);
+    expect(fn () => app(DemandesOfficielles::class)->document($requete->fresh()))->toThrow(InvalidArgumentException::class, 'plus disponible')
+        ->and($profil->refresh()->estRevoque())->toBeTrue();
 });

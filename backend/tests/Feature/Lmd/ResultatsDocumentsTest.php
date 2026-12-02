@@ -458,3 +458,42 @@ it('autorise et refuse depuis l\'écran, pour le titulaire de la permission seul
         ->callAction('autoriser')->assertNotified('Document délivré');
     expect($requete->refresh()->statut)->toBe('document_disponible')->and(RequeteResource::getNavigationBadge())->toBeNull();
 });
+
+it('contrôle l\'inscription de l\'année du relevé, pas seulement l\'inscription en cours', function (): void {
+    ($this->publier)();
+    $document = ($this->autoriser)($this->admis);
+    $url = '/v1/applications/me/requetes/'.Requete::query()->where('document_delivre_id', $document->id)->value('uuid').'/document';
+    // L'année suivante est en règle ; une échéance de l'année du relevé est en retard.
+    $bareme = BaremeScolarite::factory()->create(['annee_academique' => '2027-2028', 'niveau' => 'M2', 'tranche1_echeance' => now()->addYear()->toDateString()]);
+    InscriptionAnnuelle::factory()->create(['auditeur_id' => $this->admis->auditeur_id, 'bareme_id' => $bareme->id, 'annee_academique' => '2027-2028', 'niveau' => 'M2']);
+    $this->admis->bareme->update(['tranche1_echeance' => now()->subMonth()->toDateString()]);
+    Versement::factory()->create(['inscription_annuelle_id' => $this->admis->id, 'montant' => 185000]);
+
+    $this->withToken(($this->jeton)($this->admis))->getJson($url)->assertStatus(409);
+    $this->withToken(($this->jeton)($this->admis))->getJson('/v1/applications/me/requetes')
+        ->assertJsonPath('data.requetes.0.document_disponible', false)
+        ->assertJsonPath('data.requetes.0.document_motif', 'Une échéance de vos frais de scolarité est en retard : rapprochez-vous de la scolarité.');
+});
+
+it('ne délivre rien à un auditeur sorti, au dépôt comme à l\'autorisation', function (): void {
+    ($this->publier)();
+    $requete = ($this->demander)($this->admis, DocumentDelivre::PROFIL_SYNTHETIQUE);
+    $this->admis->auditeur->forceFill(['statut' => Auditeur::STATUT_EXCLU])->save();
+
+    expect(fn () => app(DemandesOfficielles::class)->autoriser($requete, $this->admin))->toThrow(InvalidArgumentException::class, 'sorti de la formation')
+        ->and(fn () => app(Requetes::class)->deposer($this->admis->auditeur->refresh(), ['type' => 'document', 'type_document' => Requete::RELEVE,
+            'reference' => $this->d->uuid, 'description' => 'Pour un dossier de recrutement.'], []))->toThrow(InvalidArgumentException::class);
+    expect(DocumentDelivre::query()->whereIn('type', DocumentDelivre::PROFILS)->count())->toBe(0);
+});
+
+it('ne montre que les demandes de relevé et de profil au titulaire de la seule permission', function (): void {
+    ($this->publier)();
+    $officielle = ($this->demander)($this->admis);
+    $autre = app(Requetes::class)->deposer($this->admis->auditeur, ['type' => 'document', 'type_document' => 'autre', 'description' => 'Une autre demande de document.'], []);
+    $titulaire = User::factory()->create();
+    $titulaire->givePermissionTo('lmd.releves_profils_delivrer');
+
+    $this->actingAs($titulaire);
+    expect($titulaire->can('view', $officielle))->toBeTrue()->and($titulaire->can('view', $autre))->toBeFalse()
+        ->and(RequeteResource::getEloquentQuery()->pluck('id')->all())->toBe([$officielle->id]);
+});
