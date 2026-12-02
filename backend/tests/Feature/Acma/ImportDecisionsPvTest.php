@@ -11,6 +11,7 @@ use App\Services\Acma\Reprise\RepriseAcma;
 use App\Support\Journaux;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -119,10 +120,10 @@ it('lit un classeur Excel et un CSV à points-virgules, avec ou sans accent dans
     file_put_contents($csv, "matricule;decision;moyenne\n90EFP011;admis;12,5\n");
 
     expect($this->import->lire($xlsx, 'pv.xlsx'))->toBe([
-        ['ligne' => 2, 'matricule' => '90EFP011', 'decision' => 'Admis', 'moyenne' => '12,5'],
-        ['ligne' => 4, 'matricule' => '90EFP012', 'decision' => 'ajourné', 'moyenne' => ''],
+        ['ligne' => 2, 'matricule' => '90EFP011', 'decision' => 'Admis', 'moyenne' => '12,5', 'option' => ''],
+        ['ligne' => 4, 'matricule' => '90EFP012', 'decision' => 'ajourné', 'moyenne' => '', 'option' => ''],
     ])
-        ->and($this->import->lire($csv, 'pv.csv'))->toBe([['ligne' => 2, 'matricule' => '90EFP011', 'decision' => 'admis', 'moyenne' => '12,5']])
+        ->and($this->import->lire($csv, 'pv.csv'))->toBe([['ligne' => 2, 'matricule' => '90EFP011', 'decision' => 'admis', 'moyenne' => '12,5', 'option' => '']])
         ->and(collect($this->import->apercu('2025-2026', 'M1', $this->import->lire($xlsx, 'pv.xlsx'))['lignes'])->pluck('categorie')->all())
         ->toBe(['a_transcrire', 'a_transcrire']);
 });
@@ -145,7 +146,7 @@ it('prend la valeur enregistrée par Excel pour une formule, sans la recalculer'
     $chemin = tempnam(sys_get_temp_dir(), 'pv').'.xlsx';
     (new Xlsx($classeur))->save($chemin);
 
-    expect($this->import->lire($chemin, 'pv.xlsx'))->toBe([['ligne' => 2, 'matricule' => '90EFP011', 'decision' => 'admis', 'moyenne' => '12.5']]);
+    expect($this->import->lire($chemin, 'pv.xlsx'))->toBe([['ligne' => 2, 'matricule' => '90EFP011', 'decision' => 'admis', 'moyenne' => '12.5', 'option' => '']]);
 });
 
 it('n\'écrit jamais deux fois la même décision, même si deux imports se croisent', function (): void {
@@ -171,4 +172,59 @@ it('lit les sigles des PV : AD, AS et AJ', function (): void {
     $this->import->enregistrer('2025-2026', 'M2', [['ligne' => 2, 'matricule' => '90EFP015', 'decision' => 'AS', 'moyenne' => '13,72']],
         'PV n° 4/2026', 'PV annuel de synthèse du M2 signé', $this->responsable);
     expect(ArchivesAcma::decision(AcmaInscription::query()->where('cle_source', '90EFP015|2025-2026|GTFP5')->firstOrFail())['code'])->toBe('autorise_soutenir');
+});
+
+describe('deux inscriptions la même année', function (): void {
+    beforeEach(function (): void {
+        // 90EFP015 est en GTFP : une seconde inscription M2 la même année, en MPP, sans décision.
+        $this->gtfp = AcmaInscription::query()->where('cle_source', '90EFP015|2025-2026|GTFP5')->firstOrFail();
+        $this->mpp = $this->gtfp->replicate()->forceFill(['uuid' => (string) Str::uuid(), 'cle_source' => '90EFP015|2025-2026|MPP5', 'niveau_acma' => 'MPP5', 'parcours' => 'MPP']);
+        DB::transaction(function (): void {
+            RepriseAcma::mode(true);
+            $this->mpp->save();
+            RepriseAcma::mode(false);
+        });
+        $this->ligne = fn (string $option, string $decision = 'AD', int $n = 2): array => ['ligne' => $n, 'matricule' => '90EFP015', 'decision' => $decision, 'moyenne' => '13,72', 'option' => $option];
+        $this->apercu = fn (array ...$lignes): array => $this->import->apercu('2025-2026', 'M2', $lignes);
+    });
+
+    it('n\'écrit rien sans option : la ligne est à préciser, avec les options d\'ACMA', function (): void {
+        $apercu = ($this->apercu)(($this->ligne)(''));
+
+        expect($apercu['lignes'][0])->toMatchArray(['categorie' => 'ambigu', 'options' => ['GTFP', 'MPP'], 'inscription_id' => null])
+            ->and($this->import->enregistrer('2025-2026', 'M2', [($this->ligne)('')], 'PV n° 4/2026', 'PV annuel de synthèse du M2 signé', $this->responsable)['ambigu'])->toBe(1)
+            ->and(AcmaComplement::query()->count())->toBe(0);
+    });
+
+    it('écrit la décision sur l\'option donnée, et seulement sur elle', function (string $option, string $attendue): void {
+        $this->import->enregistrer('2025-2026', 'M2', [($this->ligne)($option)], 'PV n° 4/2026', 'PV annuel de synthèse du M2 signé', $this->responsable);
+
+        $autre = $attendue === 'gtfp' ? 'mpp' : 'gtfp';
+        expect(ArchivesAcma::decision($this->{$attendue}->fresh())['code'])->toBe('admis')
+            ->and(AcmaComplement::query()->where('inscription_id', $this->{$autre}->id)->count())->toBe(0);
+    })->with([['GTFP', 'gtfp'], ['gtfpl ', 'gtfp'], ['MPP', 'mpp']]);
+
+    it('refuse une option absente d\'ACMA ou illisible, même pour une inscription unique', function (): void {
+        expect(($this->apercu)(($this->ligne)('EPGP'))['lignes'][0]['categorie'])->toBe('ambigu')
+            ->and(($this->apercu)(($this->ligne)('option 3'))['lignes'][0]['categorie'])->toBe('invalide')
+            ->and($this->import->apercu('2025-2026', 'M1', [['ligne' => 2, 'matricule' => '90EFP011', 'decision' => 'AD', 'moyenne' => '', 'option' => 'MPP']])['lignes'][0])
+            ->toMatchArray(['categorie' => 'ambigu', 'options' => ['TC']]);
+    });
+
+    it('accepte deux lignes d\'un matricule sur deux options, pas deux fois la même', function (): void {
+        expect(collect(($this->apercu)(($this->ligne)('GTFP'), ($this->ligne)('MPP', 'AJ', 3))['lignes'])->pluck('categorie')->all())->toBe(['a_transcrire', 'a_transcrire'])
+            ->and(collect(($this->apercu)(($this->ligne)('GTFP'), ($this->ligne)('GTFPL', 'AJ', 3))['lignes'])->pluck('categorie')->all())->toBe(['doublon', 'doublon'])
+            ->and(collect(($this->apercu)(($this->ligne)('GTFP'), ($this->ligne)('', 'AJ', 3))['lignes'])->pluck('categorie')->all())->toBe(['doublon', 'doublon']);
+    });
+
+    it('liste la seconde inscription que le fichier ne vise pas', function (): void {
+        expect(($this->apercu)(($this->ligne)('GTFP'))['sans_ligne'])->toContain('90EFP015 (MPP)')->not->toContain('90EFP015 (GTFP)')
+            ->and(($this->apercu)(($this->ligne)(''))['sans_ligne'])->not->toContain('90EFP015 (MPP)');
+    });
+});
+
+it('lit la colonne option quand le fichier en a une', function (): void {
+    $xlsx = ($this->classeur)([['90EFP011', 'AD', '12', 'TC']], ['Matricule', 'Décision', 'Moyenne', 'Option']);
+
+    expect($this->import->lire($xlsx, 'pv.xlsx'))->toBe([['ligne' => 2, 'matricule' => '90EFP011', 'decision' => 'AD', 'moyenne' => '12', 'option' => 'TC']]);
 });

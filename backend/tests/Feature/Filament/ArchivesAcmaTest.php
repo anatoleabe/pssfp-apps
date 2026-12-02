@@ -357,7 +357,7 @@ it('présente le module en lecture seule à l\'écran des rôles, sans dérive',
 
 it('importe les décisions d\'un PV depuis l\'écran : aperçu d\'abord, puis enregistrement, réservé au responsable', function (): void {
     $classeur = new Spreadsheet;
-    $classeur->getActiveSheet()->fromArray([['matricule', 'décision', 'moyenne'], ['90EFP011', 'admis', '12,5'], ['90EFP002', 'admis', '10'], ['90EFP999', 'admis', '']]);
+    $classeur->getActiveSheet()->fromArray([['matricule', 'décision', 'moyenne', 'option'], ['90EFP011', 'admis', '12,5'], ['90EFP002', 'admis', '10'], ['90EFP999', 'admis', ''], ['90EFP014', 'admis', '', 'MPP']]);
     $chemin = tempnam(sys_get_temp_dir(), 'pv').'.xlsx';
     (new Xlsx($classeur))->save($chemin);
     $fichier = fn () => UploadedFile::fake()->createWithContent('pv-m1.xlsx', (string) file_get_contents($chemin));
@@ -373,7 +373,7 @@ it('importe les décisions d\'un PV depuis l\'écran : aperçu d\'abord, puis en
         ->assertHasNoActionErrors()
         ->assertActionMounted(ImportDecisionsPvActions::CONFIRMER)
         ->assertSee('Aperçu : PV n° 12/2026 · 2025-2026 · M1')->assertSee('Enregistrer 1 décision')
-        ->assertSee('ligne 3 : 90EFP002')->assertSee('ligne 4 : 90EFP999')->assertSee('90EFP012');
+        ->assertSee('ligne 3 : 90EFP002')->assertSee('ligne 4 : 90EFP999')->assertSee('ligne 5 : 90EFP014 (ACMA : TC)')->assertSee('90EFP012');
     expect(AcmaComplement::query()->count())->toBe(0);
 
     $page->callMountedAction()->assertNotified('1 décision enregistrée');

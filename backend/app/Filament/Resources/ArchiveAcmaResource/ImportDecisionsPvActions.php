@@ -48,7 +48,8 @@ final class ImportDecisionsPvActions
             ->icon('heroicon-o-arrow-up-tray')
             ->visible(fn (): bool => self::autorise())
             ->modalHeading('Importer les décisions d\'un PV signé')
-            ->modalDescription('Un fichier tiré du PV : une ligne par auditeur, avec les colonnes matricule, décision (admis ou non admis) et moyenne. '
+            ->modalDescription('Un fichier tiré du PV : une ligne par auditeur, avec les colonnes matricule, décision (admis, autorisé à soutenir ou ajourné), moyenne et option. '
+                .'L\'option (ACFP, EPGP, FFCP, MPP, GTFP) est nécessaire quand ACMA porte plusieurs inscriptions la même année. '
                 .'Seules les années sans décision dans ACMA reçoivent celle du PV. Un aperçu s\'affiche avant tout enregistrement.')
             ->form([
                 Forms\Components\Select::make('annee')->label('Année')->required()->native(false)
@@ -142,7 +143,7 @@ final class ImportDecisionsPvActions
             ->action(function (): StreamedResponse {
                 abort_unless(self::autorise(), 403);
                 $classeur = new Spreadsheet;
-                $classeur->getActiveSheet()->setTitle('PV')->fromArray([['matricule', 'decision', 'moyenne']]);
+                $classeur->getActiveSheet()->setTitle('PV')->fromArray([['matricule', 'decision', 'moyenne', 'option']]);
 
                 return response()->streamDownload(function () use ($classeur): void {
                     (new Xlsx($classeur))->save('php://output');
@@ -159,7 +160,7 @@ final class ImportDecisionsPvActions
      * Import en attente de l'utilisateur courant, ou null (jeton absent, expiré ou d'un autre compte).
      *
      * @param  array<string, mixed>  $arguments
-     * @return array{utilisateur: int, annee: string, niveau: string, reference: string, motif: string, lignes: list<array{ligne: int, matricule: string, decision: string, moyenne: string}>}|null
+     * @return array{utilisateur: int, annee: string, niveau: string, reference: string, motif: string, lignes: list<array{ligne: int, matricule: string, decision: string, moyenne: string, option?: string}>}|null
      */
     private static function import(array $arguments): ?array
     {
