@@ -10,6 +10,7 @@ use App\Filament\Navigation\GroupeNavigation;
 use App\Filament\Resources\RequeteResource\Pages;
 use App\Models\Requete;
 use App\Models\RequetePiece;
+use App\Services\Lmd\PermissionsLmd;
 use App\Support\BelongsToModule;
 use Filament\Infolists;
 use Filament\Infolists\Infolist;
@@ -39,8 +40,15 @@ class RequeteResource extends Resource
 
     public static function getNavigationBadge(): ?string
     {
+        $user = auth()->user();
+        $officielles = array_keys(Requete::OFFICIELS);
+        // Demandes de relevé ou de profil : à autoriser par le titulaire de la permission ; les autres, à coter ou à traiter.
         $n = Requete::query()->whereIn('statut', ['deposee', 'cotee', 'en_instruction', 'en_traitement'])
-            ->when(! auth()->user()?->can('lmd.requetes_coter'), fn (Builder $q) => $q->where('agent_id', auth()->id()))->count();
+            ->where(fn (Builder $q) => $q
+                ->where(fn (Builder $autres) => $autres->where(fn (Builder $t) => $t->whereNull('type_document')->orWhereNotIn('type_document', $officielles))
+                    ->when(! $user?->can(PermissionsLmd::REQUETES_COTER), fn (Builder $mes) => $mes->where('agent_id', auth()->id())))
+                ->when($user?->can(PermissionsLmd::RELEVES_PROFILS), fn (Builder $o) => $o->orWhereIn('type_document', $officielles)))
+            ->count();
 
         return $n > 0 ? (string) $n : null;
     }
@@ -53,7 +61,7 @@ class RequeteResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with(['auditeur.candidature', 'ecue', 'agent']))
+            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with(['auditeur.candidature', 'ecue', 'agent', 'deliberation.parcours', 'acmaInscription']))
             ->defaultSort('id', 'desc')
             ->columns([
                 Tables\Columns\TextColumn::make('numero')->label('Numéro')->fontFamily('mono')->searchable(),
@@ -74,6 +82,8 @@ class RequeteResource extends Resource
             ->filters([
                 Tables\Filters\SelectFilter::make('statut')->label('Étape')->options(Requete::STATUTS)->multiple(),
                 Tables\Filters\SelectFilter::make('type')->label('Type')->options([Requete::NOTE => 'Requête de note', Requete::DOCUMENT => 'Demande de document']),
+                Tables\Filters\Filter::make('a_autoriser')->label('Relevés et profils à autoriser')
+                    ->query(fn (Builder $query): Builder => $query->where('statut', 'en_traitement')->whereIn('type_document', array_keys(Requete::OFFICIELS))),
                 Tables\Filters\Filter::make('miennes')->label('Mes requêtes')->query(fn (Builder $query): Builder => $query->where('agent_id', auth()->id())),
             ])
             ->actions([Tables\Actions\ViewAction::make()]);

@@ -12,12 +12,12 @@ use App\Models\InscriptionPedagogique;
 use App\Models\Jury;
 use App\Models\MaquetteEcue;
 use App\Models\Requete;
-use App\Models\RequeteEvenement;
 use App\Models\RequetePiece;
 use App\Models\SeanceRequetes;
 use App\Models\User;
 use App\Support\CandidatureObjectStorage;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -34,7 +34,7 @@ final class Requetes
 
     private const TYPES_PIECE = ['application/pdf' => 'pdf', 'image/jpeg' => 'jpg', 'image/png' => 'png'];
 
-    public function __construct(private readonly SaisieNotes $saisie) {}
+    public function __construct(private readonly SaisieNotes $saisie, private readonly DemandesOfficielles $officielles) {}
 
     /**
      * ECUE sur lesquels l'auditeur peut déposer une requête de note, avec les notes visables.
@@ -65,7 +65,7 @@ final class Requetes
     /**
      * Dépôt (RG-055) : contrôles de recevabilité, accusé de réception (numéro, empreinte), cotation automatique.
      *
-     * @param  array{type: string, maquette_ecue_id?: ?int, session?: ?string, note_visee?: ?string, motif?: ?string, type_document?: ?string, description: string}  $data
+     * @param  array{type: string, maquette_ecue_id?: ?int, session?: ?string, note_visee?: ?string, motif?: ?string, type_document?: ?string, reference?: ?string, description: string}  $data
      * @param  list<UploadedFile>  $pieces
      */
     public function deposer(Auditeur $auditeur, array $data, array $pieces): Requete
@@ -90,14 +90,33 @@ final class Requetes
                 throw new InvalidArgumentException('Joignez au moins une pièce justificative pour ce motif.');
             }
         } elseif ($data['type'] === Requete::DOCUMENT) {
-            if (! array_key_exists((string) ($data['type_document'] ?? ''), Requete::DOCUMENTS)) {
+            if (array_key_exists((string) ($data['type_document'] ?? ''), Requete::OFFICIELS)) {
+                $champs += $this->officielles->recevabilite($auditeur, (string) $data['type_document'], $data['reference'] ?? null);
+            } elseif (! array_key_exists((string) ($data['type_document'] ?? ''), Requete::DOCUMENTS)) {
                 throw new InvalidArgumentException('Choisissez le document demandé.');
             }
-            $champs['type_document'] = $data['type_document'];
+            $champs['type_document'] ??= $data['type_document'];
         } else {
             throw new InvalidArgumentException('Type de requête inconnu.');
         }
 
+        try {
+            return $this->enregistrer($auditeur, $inscription, $champs, $pieces);
+        } catch (UniqueConstraintViolationException $e) {
+            // Deux dépôts qui se croisent : l'index des demandes officielles ouvertes retient le premier.
+            if (str_contains($e->getMessage(), 'requetes_officielle_ouverte_unique')) {
+                throw new InvalidArgumentException('Une demande de ce document est déjà en cours.');
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $champs
+     * @param  list<UploadedFile>  $pieces
+     */
+    private function enregistrer(Auditeur $auditeur, InscriptionAnnuelle $inscription, array $champs, array $pieces): Requete
+    {
         return DB::transaction(function () use ($auditeur, $inscription, $champs, $pieces): Requete {
             $annee = (int) CarbonImmutable::now('Africa/Douala')->format('Y');
             DB::select('SELECT pg_advisory_xact_lock(?)', [crc32('requete_'.$annee)]);
@@ -110,8 +129,12 @@ final class Requetes
             foreach ($stockees as $s) {
                 RequetePiece::query()->create(['requete_id' => $requete->id, 'nature' => 'piece_auditeur', ...$s]);
             }
-            $this->evenement($requete, 'deposee', 'Requête déposée — accusé de réception '.$requete->numero, null, null);
-            $this->coterAutomatiquement($requete);
+            EtapesRequete::evenement($requete, 'deposee', 'Requête déposée — accusé de réception '.$requete->numero, null, null);
+            if ($requete->estOfficielle()) {
+                EtapesRequete::passer($requete, 'en_traitement', 'Demande transmise à l\'administration pour autorisation', null, null);
+            } else {
+                $this->coterAutomatiquement($requete);
+            }
 
             return $requete->refresh();
         });
@@ -122,10 +145,15 @@ final class Requetes
         if ($requete->auditeur_id !== $auditeur->id) {
             abort(404);
         }
-        if (! in_array($requete->statut, ['deposee', 'cotee'], true)) {
-            throw new InvalidArgumentException('La requête est déjà en vérification : elle ne s\'annule plus.');
-        }
-        $this->passer($requete, 'annulee', 'Requête annulée par l\'auditeur', null, null);
+        DB::transaction(function () use ($requete): void {
+            // Verrou : une autorisation en cours ne croise pas l'annulation.
+            $r = Requete::query()->lockForUpdate()->findOrFail($requete->id);
+            if (! $r->estAnnulable()) {
+                throw new InvalidArgumentException('La requête est déjà en vérification : elle ne s\'annule plus.');
+            }
+            EtapesRequete::passer($r, 'annulee', 'Requête annulée par l\'auditeur', null, null);
+            $requete->refresh();
+        });
     }
 
     /** Cotation automatique : l'agent de scolarité actif le moins chargé (D27). */
@@ -138,7 +166,7 @@ final class Requetes
             return null;
         }
         $requete->forceFill(['agent_id' => $agent->id])->save();
-        $this->passer($requete, $requete->type === Requete::NOTE ? 'cotee' : 'en_traitement', 'Requête confiée à un agent de la scolarité', 'Cotation automatique : '.$agent->name, null);
+        EtapesRequete::passer($requete, $requete->type === Requete::NOTE ? 'cotee' : 'en_traitement', 'Requête confiée à un agent de la scolarité', 'Cotation automatique : '.$agent->name, null);
 
         return $agent;
     }
@@ -146,6 +174,9 @@ final class Requetes
     public function coter(Requete $requete, User $agent, User $auteur): void
     {
         abort_unless($auteur->can(PermissionsLmd::REQUETES_COTER), 403);
+        if ($requete->estOfficielle()) {
+            throw new InvalidArgumentException('Une demande de relevé ou de profil ne se cote pas : elle s\'autorise ou se refuse.');
+        }
         if (! in_array($requete->statut, ['deposee', 'cotee', 'en_instruction', 'en_traitement'], true)) {
             throw new InvalidArgumentException('Cette requête ne se cote plus à ce stade.');
         }
@@ -154,7 +185,7 @@ final class Requetes
         }
         $requete->forceFill(['agent_id' => $agent->id])->save();
         $statut = $requete->type === Requete::NOTE ? ($requete->statut === 'deposee' ? 'cotee' : $requete->statut) : 'en_traitement';
-        $this->passer($requete, $statut, 'Requête confiée à un agent de la scolarité', 'Cotation manuelle : '.$agent->name, $auteur);
+        EtapesRequete::passer($requete, $statut, 'Requête confiée à un agent de la scolarité', 'Cotation manuelle : '.$agent->name, $auteur);
     }
 
     public function irrecevable(Requete $requete, string $motif, User $auteur): void
@@ -164,7 +195,7 @@ final class Requetes
             throw new InvalidArgumentException('Motif obligatoire (10 caractères au moins), avant l\'inscription au jury.');
         }
         $requete->forceFill(['decision_motif' => mb_substr(trim($motif), 0, 1000)])->save();
-        $this->passer($requete, 'irrecevable', 'Requête déclarée irrecevable : '.trim($motif), null, $auteur);
+        EtapesRequete::passer($requete, 'irrecevable', 'Requête déclarée irrecevable : '.trim($motif), null, $auteur);
     }
 
     /** Élément de vérification réuni par l'agent coté (D27, D28), avec son constat. */
@@ -183,7 +214,7 @@ final class Requetes
 
         return DB::transaction(function () use ($requete, $nature, $fichier, $constat, $agent): RequetePiece {
             if ($requete->statut === 'cotee') {
-                $this->passer($requete, 'en_instruction', 'Requête en vérification', null, $agent);
+                EtapesRequete::passer($requete, 'en_instruction', 'Requête en vérification', null, $agent);
             }
             $s = $fichier === null ? ['chemin' => '', 'nom' => '', 'sha256' => str_repeat('0', 64)] : $this->stocker($fichier);
 
@@ -201,7 +232,7 @@ final class Requetes
         if (! $requete->pieces()->where('nature', 'photocopie_pv_notes')->where('chemin', '!=', '')->exists()) {
             throw new InvalidArgumentException('Élément manquant : la photocopie du PV des notes (D28).');
         }
-        $this->passer($requete, 'instruite', 'Vérification terminée', null, $agent);
+        EtapesRequete::passer($requete, 'instruite', 'Vérification terminée', null, $agent);
     }
 
     public function creerSeance(Jury $jury, string $date, User $auteur): SeanceRequetes
@@ -221,7 +252,7 @@ final class Requetes
             throw new InvalidArgumentException('Seule une requête instruite s\'inscrit, à une séance non close.');
         }
         $requete->forceFill(['seance_requetes_id' => $seance->id, 'ordre_seance' => (int) $seance->requetes()->max('ordre_seance') + 1])->save();
-        $this->passer($requete, 'au_jury', 'Inscrite au jury des requêtes du '.$seance->tenue_le->format('d/m/Y'), null, $auteur);
+        EtapesRequete::passer($requete, 'au_jury', 'Inscrite au jury des requêtes du '.$seance->tenue_le->format('d/m/Y'), null, $auteur);
     }
 
     /** Mention du jury (D27) ; « ajournée » renvoie en instruction. */
@@ -233,7 +264,7 @@ final class Requetes
         }
         if ($mention === 'ajournee') {
             $requete->forceFill(['seance_requetes_id' => null, 'ordre_seance' => null])->save();
-            $this->passer($requete, 'en_instruction', 'Ajournée par le jury : vérification complémentaire', trim($motif), $auteur);
+            EtapesRequete::passer($requete, 'en_instruction', 'Ajournée par le jury : vérification complémentaire', trim($motif), $auteur);
 
             return;
         }
@@ -252,7 +283,7 @@ final class Requetes
             throw new InvalidArgumentException('Motivez la décision (10 caractères au moins).');
         }
         $requete->forceFill(['mention' => $mention, 'note_retenue' => $note, 'decision_motif' => mb_substr(trim($motif), 0, 1000)])->save();
-        $this->passer($requete, 'statuee', 'Examinée par le jury : '.Requete::MENTIONS[$mention], null, $auteur);
+        EtapesRequete::passer($requete, 'statuee', 'Examinée par le jury : '.Requete::MENTIONS[$mention], null, $auteur);
     }
 
     /** Clôture du PV de séance : refusée tant qu'une requête n'a pas de mention ; ensuite non modifiable. */
@@ -300,9 +331,9 @@ final class Requetes
             $seance->forceFill(['validee_at' => now(), 'validee_par' => $chef->id])->save();
             $appliquees = 0;
             foreach ($requetes as $r) {
-                $this->passer($r, 'validee', 'Décision validée par la commission des requêtes', null, $chef);
+                EtapesRequete::passer($r, 'validee', 'Décision validée par la commission des requêtes', null, $chef);
                 if ($r->mention === 'non_fondee' || $r->type !== Requete::NOTE) {
-                    $this->passer($r, 'cloturee', 'Requête clôturée : '.Requete::MENTIONS[$r->mention ?? 'non_fondee'], null, $chef);
+                    EtapesRequete::passer($r, 'cloturee', 'Requête clôturée : '.Requete::MENTIONS[$r->mention ?? 'non_fondee'], null, $chef);
 
                     continue;
                 }
@@ -327,7 +358,7 @@ final class Requetes
         $this->controlerPiece($fichier);
         $s = $this->stocker($fichier);
         $requete->forceFill(['document_path' => $s['chemin']])->save();
-        $this->passer($requete, 'document_disponible', 'Document disponible dans votre espace', null, $agent);
+        EtapesRequete::passer($requete, 'document_disponible', 'Document disponible dans votre espace', null, $agent);
     }
 
     public function rejeterDocument(Requete $requete, string $motif, User $agent): void
@@ -337,7 +368,7 @@ final class Requetes
             throw new InvalidArgumentException('Motif obligatoire (10 caractères au moins), pour une demande en traitement.');
         }
         $requete->forceFill(['decision_motif' => mb_substr(trim($motif), 0, 1000)])->save();
-        $this->passer($requete, 'rejetee', 'Demande rejetée : '.trim($motif), null, $agent);
+        EtapesRequete::passer($requete, 'rejetee', 'Demande rejetée : '.trim($motif), null, $agent);
     }
 
     private function appliquer(Requete $r, User $chef): void
@@ -345,7 +376,7 @@ final class Requetes
         $ip = InscriptionPedagogique::query()->where('inscription_annuelle_id', $r->inscription_annuelle_id)
             ->where('maquette_ue_id', $r->ecue->maquette_ue_id)->firstOrFail();
         $this->saisie->corrigerParVoieAutorisee($ip, $r->ecue, (string) $r->session, (string) $r->note_visee, (string) $r->note_retenue, 'Requête '.$r->numero, $chef);
-        $this->passer($r, 'appliquee', 'Note corrigée : '.number_format((float) $r->note_retenue, 2, ',', ' ').' / 20', null, $chef);
+        EtapesRequete::passer($r, 'appliquee', 'Note corrigée : '.number_format((float) $r->note_retenue, 2, ',', ' ').' / 20', null, $chef);
 
         $inscription = $r->inscriptionAnnuelle;
         // Même couverture que le gel (lot 16a) : parcours de l'auditeur, et délibération du rattrapage pour une note de session normale.
@@ -419,17 +450,5 @@ final class Requetes
         if ($requete->agent_id !== $agent->id) {
             throw new InvalidArgumentException('Seul l\'agent à qui la requête est confiée la traite.');
         }
-    }
-
-    private function passer(Requete $requete, string $statut, string $libelle, ?string $detail, ?User $auteur): void
-    {
-        $requete->forceFill(['statut' => $statut])->save();
-        $this->evenement($requete, $statut, $libelle, $detail, $auteur);
-    }
-
-    private function evenement(Requete $requete, string $statut, string $libelle, ?string $detail, ?User $auteur): void
-    {
-        RequeteEvenement::query()->create(['requete_id' => $requete->id, 'statut' => $statut, 'libelle' => mb_substr($libelle, 0, 255),
-            'detail' => $detail === null ? null : mb_substr($detail, 0, 1000), 'visible_auditeur' => true, 'auteur_id' => $auteur?->id]);
     }
 }

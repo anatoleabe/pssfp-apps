@@ -9,6 +9,7 @@ use App\Models\Auditeur;
 use App\Models\Deliberation;
 use App\Models\DocumentDelivre;
 use App\Models\ResultatAnnuel;
+use App\Services\Lmd\DemandesOfficielles;
 use App\Services\Lmd\DocumentsOfficiels;
 use App\Services\Lmd\NumerotationSemestres;
 use App\Services\Lmd\ResultatsAuditeur;
@@ -32,6 +33,7 @@ final class ResultatsController extends Controller
         private readonly DossierAuditeurConnecte $dossiers,
         private readonly ResultatsAuditeur $resultats,
         private readonly DocumentsOfficiels $documents,
+        private readonly DemandesOfficielles $demandes,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -63,13 +65,17 @@ final class ResultatsController extends Controller
                 'mention' => $r->mention,
                 'ues' => $this->resultats->ues($r),
                 'documents' => [
-                    'releve_notes' => $this->documents->indisponibilite(DocumentDelivre::RELEVE, $auditeur, $r->deliberation),
+                    'releve_notes' => $this->documents->indisponibilite(DocumentDelivre::RELEVE, $auditeur, $r->deliberation)
+                        ?? ($this->demandes->releveAutorise($auditeur, $r->deliberation) === null ? self::RELEVE_SUR_DEMANDE : null),
                     'attestation_reussite' => $this->documents->indisponibilite(DocumentDelivre::ATTESTATION, $auditeur, $r->deliberation),
                 ],
             ])->values()->all(),
             'certificat_scolarite' => $certificat,
         ]], Response::HTTP_OK, self::SANS_CACHE);
     }
+
+    /** P5 : le relevé se demande, l'administration l'autorise ; il n'est plus délivré au premier téléchargement. */
+    private const RELEVE_SUR_DEMANDE = 'Le relevé de notes se demande dans « Mes requêtes » : il apparaîtra ici après autorisation.';
 
     /** PDF d'un document officiel : délivré à la première demande, puis toujours le même fichier. */
     private const CERTIFICAT_SUR_DEMANDE = 'Le certificat de scolarité est délivré par la scolarité : faites-en la demande, il apparaîtra ici.';
@@ -84,9 +90,11 @@ final class ResultatsController extends Controller
             : Deliberation::query()->where('uuid', (string) $request->query('deliberation'))->first();
 
         try {
-            $document = $type === DocumentDelivre::CERTIFICAT
-                ? ($this->documents->certificatDelivre($auditeur) ?? throw new InvalidArgumentException(self::CERTIFICAT_SUR_DEMANDE))
-                : $this->documents->obtenir($type, $auditeur, $d);
+            $document = match ($type) {
+                DocumentDelivre::CERTIFICAT => $this->documents->certificatDelivre($auditeur) ?? throw new InvalidArgumentException(self::CERTIFICAT_SUR_DEMANDE),
+                DocumentDelivre::RELEVE => $this->releve($auditeur, $d),
+                default => $this->documents->obtenir($type, $auditeur, $d),
+            };
             $pdf = $this->documents->contenu($document);
         } catch (InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage(), 'code' => 'document_indisponible'], Response::HTTP_CONFLICT, self::SANS_CACHE);
@@ -96,6 +104,18 @@ final class ResultatsController extends Controller
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => 'attachment; filename="'.mb_strtolower($document->numero).'.pdf"',
         ] + self::SANS_CACHE);
+    }
+
+    /** Relevé autorisé et encore en vigueur, aux mêmes conditions que sa délivrance. */
+    private function releve(Auditeur $auditeur, ?Deliberation $d): DocumentDelivre
+    {
+        $motif = $this->documents->indisponibilite(DocumentDelivre::RELEVE, $auditeur, $d);
+        $requete = $motif === null && $d !== null ? $this->demandes->releveAutorise($auditeur, $d) : null;
+        if ($requete === null) {
+            throw new InvalidArgumentException($motif ?? self::RELEVE_SUR_DEMANDE);
+        }
+
+        return $this->demandes->document($requete);
     }
 
     private function auditeur(Request $request): ?Auditeur

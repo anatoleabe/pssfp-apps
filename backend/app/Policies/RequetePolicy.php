@@ -43,6 +43,7 @@ final class RequetePolicy
     private function acces(User $user): bool
     {
         return $user->can(PermissionsLmd::REQUETES_TRAITER) || $user->can(PermissionsLmd::REQUETES_COTER)
-            || $user->can(PermissionsLmd::REQUETES_JURY) || $user->can(PermissionsLmd::REQUETES_VALIDER);
+            || $user->can(PermissionsLmd::REQUETES_JURY) || $user->can(PermissionsLmd::REQUETES_VALIDER)
+            || $user->can(PermissionsLmd::RELEVES_PROFILS);
     }
 }

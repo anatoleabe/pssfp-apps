@@ -9,6 +9,8 @@ use App\Models\Auditeur;
 use App\Models\Requete;
 use App\Models\RequeteEvenement;
 use App\Services\EspaceCandidat\ConsultationEspaceCandidat;
+use App\Services\Lmd\DemandesOfficielles;
+use App\Services\Lmd\DocumentsOfficiels;
 use App\Services\Lmd\Requetes;
 use App\Services\Scolarite\DossierAuditeurConnecte;
 use App\Support\CandidatureObjectStorage;
@@ -28,7 +30,8 @@ final class RequetesController extends Controller
 {
     private const SANS_CACHE = ['Cache-Control' => 'no-store, private', 'Pragma' => 'no-cache'];
 
-    public function __construct(private readonly DossierAuditeurConnecte $dossiers, private readonly Requetes $requetes) {}
+    public function __construct(private readonly DossierAuditeurConnecte $dossiers, private readonly Requetes $requetes,
+        private readonly DemandesOfficielles $officielles, private readonly DocumentsOfficiels $documents) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -38,7 +41,7 @@ final class RequetesController extends Controller
         }
 
         return response()->json(['data' => [
-            'requetes' => Requete::query()->where('auditeur_id', $auditeur->id)->with(['ecue', 'evenements'])->latest('id')->get()
+            'requetes' => Requete::query()->where('auditeur_id', $auditeur->id)->with(['ecue', 'evenements', 'deliberation.parcours', 'acmaInscription'])->latest('id')->get()
                 ->map(fn (Requete $r): array => [
                     'id' => $r->uuid,
                     'numero' => $r->numero,
@@ -48,7 +51,7 @@ final class RequetesController extends Controller
                     'statut_libelle' => Requete::STATUTS[$r->statut] ?? $r->statut,
                     'deposee_le' => $r->created_at?->timezone('Africa/Douala')->toIso8601String(),
                     'empreinte' => $r->sha256,
-                    'annulable' => in_array($r->statut, ['deposee', 'cotee'], true),
+                    'annulable' => $r->estAnnulable(),
                     'mention' => $r->statut === 'appliquee' || $r->statut === 'cloturee' ? $r->mention : null,
                     'note_retenue' => $r->statut === 'appliquee' && $r->note_retenue !== null ? (float) $r->note_retenue : null,
                     'motif_decision' => in_array($r->statut, ['irrecevable', 'rejetee', 'cloturee', 'appliquee'], true) ? $r->decision_motif : null,
@@ -62,6 +65,7 @@ final class RequetesController extends Controller
             ], $this->requetes->cibles($auditeur)),
             'motifs' => Requete::MOTIFS,
             'documents' => Requete::DOCUMENTS,
+            'officiels' => $this->officielles->demandables($auditeur),
         ]], Response::HTTP_OK, self::SANS_CACHE);
     }
 
@@ -81,6 +85,7 @@ final class RequetesController extends Controller
             'note_visee' => ['nullable', 'in:cc,assiduite,examen'],
             'motif' => ['nullable', 'string', 'max:20'],
             'type_document' => ['nullable', 'string', 'max:30'],
+            'reference' => ['nullable', 'uuid'],
             'description' => ['required', 'string', 'min:10', 'max:2000'],
             'pieces' => ['nullable', 'array', 'max:5'],
             'pieces.*' => ['file', 'max:5120', 'mimetypes:application/pdf,image/jpeg,image/png'],
@@ -124,6 +129,9 @@ final class RequetesController extends Controller
         $auditeur = $this->auditeur($request);
         $requete = $auditeur === null ? null : Requete::query()->where('uuid', $uuid)->where('auditeur_id', $auditeur->id)
             ->where('statut', 'document_disponible')->first();
+        if ($requete?->estOfficielle()) {
+            return $this->officiel($requete);
+        }
         $pdf = $requete?->document_path === null ? null : CandidatureObjectStorage::read($requete->document_path);
         if ($pdf === null) {
             return $this->absent();
@@ -132,6 +140,21 @@ final class RequetesController extends Controller
         return response($pdf, Response::HTTP_OK, [
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => 'attachment; filename="'.mb_strtolower($requete->numero).'.pdf"',
+        ] + self::SANS_CACHE);
+    }
+
+    private function officiel(Requete $requete): HttpResponse|JsonResponse
+    {
+        try {
+            $document = $this->officielles->document($requete);
+            $pdf = $this->documents->contenu($document);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage(), 'code' => 'document_indisponible'], Response::HTTP_CONFLICT, self::SANS_CACHE);
+        }
+
+        return response($pdf, Response::HTTP_OK, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="'.mb_strtolower($document->numero).'.pdf"',
         ] + self::SANS_CACHE);
     }
 
