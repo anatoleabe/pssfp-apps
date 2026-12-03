@@ -20,6 +20,7 @@ use App\Services\Acma\DocumentsHistoriques;
 use App\Services\Acma\Reprise\GelArchive;
 use App\Services\Acma\Reprise\RepriseAcma;
 use App\Services\Lmd\DocumentsOfficiels;
+use App\Services\Lmd\PresentationReleve;
 use App\Support\CandidatureObjectStorage;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -29,7 +30,10 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Livewire\Livewire;
+use Spatie\Activitylog\Models\Activity;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Support\Acma\M2SurDeuxAnnees;
 use Tests\Support\Acma\TransitAcma;
 
 uses()->group('acma');
@@ -267,4 +271,51 @@ it('transcrit et imprime « autorisé à soutenir » (AS) pour un M2 dont la par
         ->and($donnees['releve']['totaux']['decision'])->toBe('Autorisé à soutenir')
         ->and($donnees['releve']['totaux']['mention'])->toBe(RegleEvaluation::gradeNational(13.72)['appreciation'])
         ->and(ArchivesAcma::decision($inscription)['libelle'])->toStartWith('Autorisé à soutenir — décision transcrite du PV n° 4/2026');
+});
+
+it('montre au relevé du M2 admis les UE capitalisées l\'année précédente, et ses 60 crédits', function (): void {
+    $m2 = M2SurDeuxAnnees::construire();
+    app(ArchivesAcma::class)->transcrireDecision($m2, 'admis', '13,17', false, 'PV n° 9/2026', 'PV du jury spécial signé', $this->responsable);
+
+    $releve = $this->service->donnees($m2, true)['releve'];
+
+    expect(array_map(fn (array $u): array => [$u['code'], $u['dec']], $releve['ues']))->toBe([['AU301', 'CA'], ['AU302', 'CA 2024-2025']])
+        ->and($releve['totaux']['credits'])->toBe('60 / 60')
+        ->and($releve['totaux']['moyenne'])->toBe(13.17);
+});
+
+it('donne un aperçu avant le gel, sans rien délivrer, aux mêmes contrôles et au seul titulaire du droit', function (): void {
+    $inscription = ($this->inscription)('90EFP001|2024-2025|FPTC4');
+
+    expect($this->service->apercu($inscription, $this->admin))->toStartWith('%PDF-')
+        ->and(DocumentDelivre::query()->count())->toBe(0)
+        ->and(Activity::query()->where('event', 'apercu_releve')->count())->toBe(1);
+    expect(fn () => $this->service->apercu(($this->inscription)('90EFP011|2025-2026|FPTC4'), $this->admin))->toThrow(InvalidArgumentException::class, 'Aucune note');
+    expect(fn () => $this->service->apercu($inscription, $this->responsable))->toThrow(AuthorizationException::class);
+    // La délivrance, elle, attend toujours le gel.
+    expect(fn () => $this->service->obtenir($inscription, $this->admin))->toThrow(InvalidArgumentException::class, 'pas encore gelée');
+});
+
+it('n\'imprime ni numéro, ni code, ni QR sur un aperçu', function (): void {
+    $releve = ['titre' => 'Relevé de notes', 'annee' => '2024-2025', 'identite' => PresentationReleve::identite('ALPHA', '12/03/1985', null, null, '90EFP001', 'M1', 'Tronc commun'), 'ues' => [],
+        'totaux' => ['credits' => '60', 'moyenne' => 13.5, 'mgp' => null, 'mention' => null, 'decision' => 'Admis'], 'source' => ''];
+
+    $html = view('pdf.lmd.releve-historique', ['releve' => $releve, 'numero' => '(aperçu)', 'code' => null, 'url' => null, 'qr' => null, 'edite_le' => now()])->render();
+
+    expect($html)->toContain('Aperçu sans valeur')->not->toContain('verifier')->not->toContain('code de vérification :')->not->toContain('<img src=""');
+});
+
+it('propose l\'aperçu du relevé sur la fiche d\'archive et sur la fiche de l\'auditeur, au seul administrateur', function (): void {
+    $dossier = AcmaDossier::query()->where('matricule', '90EFP001')->firstOrFail();
+    $inscription = ($this->inscription)('90EFP001|2024-2025|FPTC4');
+
+    $this->actingAs($this->admin);
+    Livewire::test(ViewArchiveAcma::class, ['record' => $dossier->getRouteKey()])
+        ->callAction('apercuReleve', ['inscription' => $inscription->uuid])->assertFileDownloaded('apercu-releve-2024-2025-M1.pdf');
+    Livewire::test(NotesAcmaAuditeur::class, ['auditeur' => $this->lie])->call('apercu', $inscription->uuid)->assertFileDownloaded('apercu-releve-2024-2025-M1.pdf');
+    Livewire::test(NotesAcmaAuditeur::class, ['auditeur' => $this->lie])->call('apercu', ($this->inscription)('90EFP014|2025-2026|FPTC4')->uuid)->assertNotFound();
+
+    $this->actingAs($this->responsable);
+    Livewire::test(ViewArchiveAcma::class, ['record' => $dossier->getRouteKey()])->assertActionHidden('apercuReleve');
+    Livewire::test(NotesAcmaAuditeur::class, ['auditeur' => $this->lie])->call('apercu', $inscription->uuid)->assertForbidden();
 });

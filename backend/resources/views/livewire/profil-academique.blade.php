@@ -41,6 +41,14 @@
                         @endforeach
                     </div>
                 @endif
+                @if ($apercuPossible)
+                    <div class="mt-2 flex flex-wrap gap-2">
+                        @foreach ([\App\Models\DocumentDelivre::PROFIL_SYNTHETIQUE => 'Aperçu du profil synthétique', \App\Models\DocumentDelivre::PROFIL_DETAILLE => 'Aperçu du profil détaillé'] as $type => $libelle)
+                            <x-filament::button size="sm" color="gray" icon="heroicon-o-eye" wire:click="apercu('{{ $type }}')"
+                                wire:loading.attr="disabled" wire:target="apercu('{{ $type }}')">{{ $libelle }}</x-filament::button>
+                        @endforeach
+                    </div>
+                @endif
             @endif
         </section>
 

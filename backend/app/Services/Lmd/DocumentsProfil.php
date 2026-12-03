@@ -10,6 +10,7 @@ use App\Models\DocumentDelivre;
 use App\Models\User;
 use App\Services\Acma\DocumentsHistoriques;
 use App\Support\Journaux;
+use App\Support\Pdf\Filigrane;
 use App\Support\Profil\Diplome;
 use App\Support\Profil\LigneUe;
 use App\Support\Profil\Profil;
@@ -108,19 +109,55 @@ final class DocumentsProfil
     }
 
     /**
+     * Aperçu du profil, sans valeur : mêmes droits et mêmes contrôles que la délivrance, sauf le gel de l'archive.
+     * Filigrane, ni numéro ni code ; rien n'est conservé ni révoqué.
+     *
+     * @throws AuthorizationException sans la permission
+     * @throws InvalidArgumentException préalable manquant (motif lisible)
+     */
+    public function apercu(string $type, Auditeur|AcmaDossier $titulaire, User $auteur): string
+    {
+        if (! in_array($type, DocumentDelivre::PROFILS, true)) {
+            throw new InvalidArgumentException('Type de profil inconnu.');
+        }
+        if (! $auteur->can(self::PERMISSION)) {
+            throw new AuthorizationException('Geste réservé : permission '.self::PERMISSION.' requise.');
+        }
+        $pdf = $this->pdf($type, $this->donnees($titulaire, true), null, null);
+        $journal = $titulaire instanceof Auditeur ? activity('lmd')->performedOn($titulaire) : activity(Journaux::ARCHIVES);
+        $journal->causedBy($auteur)->event('apercu_profil')
+            ->withProperties(['type' => $type, 'dossier' => $titulaire instanceof AcmaDossier ? $titulaire->uuid : null])
+            ->log('Aperçu d\'un profil académique');
+
+        return $pdf;
+    }
+
+    /** Motif pour lequel l'aperçu ne peut pas être produit, ou null. */
+    public function apercuIndisponible(Auditeur|AcmaDossier $titulaire): ?string
+    {
+        try {
+            $this->donnees($titulaire, true);
+
+            return null;
+        } catch (InvalidArgumentException $e) {
+            return $e->getMessage();
+        }
+    }
+
+    /**
      * Données imprimées, préalables contrôlés. Leur empreinte décide d'une nouvelle édition.
      *
      * @return array{identite: array{nom: string, naissance: ?string, lieu: ?string, nationalite: ?string, matricule: ?string, premiere_inscription: ?string}, lignes: list<array<string, mixed>>, diplomes: list<array<string, mixed>>, pages: list<array<string, mixed>>}
      *
      * @throws InvalidArgumentException
      */
-    public function donnees(Auditeur|AcmaDossier $titulaire): array
+    public function donnees(Auditeur|AcmaDossier $titulaire, bool $apercu = false): array
     {
         if ($titulaire instanceof AcmaDossier && $titulaire->auditeur !== null) {
             $titulaire = $titulaire->auditeur;
         }
         $profil = $titulaire instanceof Auditeur ? $this->profils->pourAuditeur($titulaire) : $this->profils->pourDossierArchive($titulaire);
-        $this->verifier($profil);
+        $this->verifier($profil, $apercu);
         $identite = $profil->identite;
         if ($titulaire instanceof Auditeur) {
             if ($identite['naissance'] === null) {
@@ -158,10 +195,10 @@ final class DocumentsProfil
     }
 
     /** @throws InvalidArgumentException */
-    private function verifier(Profil $profil): void
+    private function verifier(Profil $profil, bool $apercu = false): void
     {
         $archive = array_filter($profil->tranches, fn (Tranche $t): bool => $t->source === Tranche::ACMA);
-        if ($archive !== [] && DB::table('acma_reprises')->where('statut', 'gelee')->doesntExist()) {
+        if (! $apercu && $archive !== [] && DB::table('acma_reprises')->where('statut', 'gelee')->doesntExist()) {
             throw new InvalidArgumentException('L\'archive ACMA n\'est pas encore gelée : le profil se délivre après la reprise finale.');
         }
         foreach ($archive as $t) {
@@ -200,21 +237,30 @@ final class DocumentsProfil
         return $t->niveau.($t->optionLibelle ? ' · '.$t->optionLibelle : '');
     }
 
-    /** @param  array<string, mixed>  $donnees */
-    private function pdf(string $type, array $donnees, string $numero, string $code): string
+    /**
+     * Sans numéro ni code : aperçu filigrané, sans vérification possible.
+     *
+     * @param  array<string, mixed>  $donnees
+     */
+    private function pdf(string $type, array $donnees, ?string $numero, ?string $code): string
     {
-        $url = config('pssfp.candidature_app_url').'/verifier/'.$code;
+        $url = $code === null ? null : config('pssfp.candidature_app_url').'/verifier/'.$code;
+        $numero ??= '(aperçu)';
         $pdf = Pdf::loadView($type === DocumentDelivre::PROFIL_DETAILLE ? 'pdf.lmd.profil-detaille' : 'pdf.lmd.profil-synthetique', [
             'profil' => $donnees, 'numero' => $numero, 'code' => $code, 'url' => $url,
-            'qr' => 'data:image/svg+xml;base64,'.base64_encode((string) QrCode::format('svg')->size(110)->margin(0)->generate($url)),
+            'qr' => $url === null ? null : 'data:image/svg+xml;base64,'.base64_encode((string) QrCode::format('svg')->size(110)->margin(0)->generate($url)),
             'edite_le' => CarbonImmutable::now('Africa/Douala'),
         ])->setPaper('a4', 'portrait');
+        $pdf->render();
         if ($type === DocumentDelivre::PROFIL_DETAILLE) {
-            $pdf->render();
             $dompdf = $pdf->getDomPDF();
             $canvas = $dompdf->getCanvas();
             $police = $dompdf->getFontMetrics()->getFont('Source Sans 3', 'normal') ?: $dompdf->getFontMetrics()->getFont('DejaVu Sans', 'normal');
             $canvas->page_text($canvas->get_width() - 150, $canvas->get_height() - 28, $numero.' · page {PAGE_NUM} / {PAGE_COUNT}', $police, 7, [0.37, 0.37, 0.37]);
+        }
+
+        if ($code === null) {
+            Filigrane::apercu($pdf->getDomPDF());
         }
 
         return $pdf->output();

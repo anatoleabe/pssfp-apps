@@ -10,10 +10,14 @@
                     {{ $inscription->annee }} · {{ $inscription->niveau }} ({{ $inscription->niveau_acma }}){{ $inscription->parcours ? ' · '.$inscription->parcours : '' }}
                 </h4>
                 @if ($peutDelivrer && $resultats->isNotEmpty())
-                    <div class="mt-1">
+                    <div class="mt-1 flex flex-wrap gap-2">
                         <x-filament::button size="xs" color="gray" icon="heroicon-o-document-arrow-down" wire:click="releve('{{ $inscription->uuid }}')"
                             wire:loading.attr="disabled" wire:target="releve('{{ $inscription->uuid }}')">
                             Relevé de notes {{ $inscription->annee }} {{ $inscription->niveau }}
+                        </x-filament::button>
+                        <x-filament::button size="xs" color="gray" icon="heroicon-o-eye" wire:click="apercu('{{ $inscription->uuid }}')"
+                            wire:loading.attr="disabled" wire:target="apercu('{{ $inscription->uuid }}')">
+                            Aperçu {{ $inscription->annee }} {{ $inscription->niveau }}
                         </x-filament::button>
                     </div>
                 @endif

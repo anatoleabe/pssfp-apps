@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Tests\Support\Acma\M2SurDeuxAnnees;
 use Tests\Support\Acma\TransitAcma;
 
 uses()->group('acma');
@@ -140,3 +141,35 @@ it('ne compte rien d\'une année présente dans deux fiches d\'archive liées au
         // Le M1 admis de 2025-2026 (seconde fiche) reste compté.
         ->and(array_map(fn ($d): array => [$d->cle, $d->creditsCapitalises], $p->diplomes))->toBe([['M1', 60], ['M2-ACFP', 0]]);
 });
+
+it('réunit au M2 admis les UE acquises l\'année précédente dans la même option, à 60 crédits exactement', function (): void {
+    $m2 = M2SurDeuxAnnees::construire();
+    app(ArchivesAcma::class)->transcrireDecision($m2, 'admis', '13,17', false, 'PV n° 9/2026', 'PV du jury spécial signé', $this->responsable);
+
+    $p = $this->profil->pourAuditeur($this->lie->refresh());
+    $t = collect($p->tranches)->last();
+
+    expect([$t->annee, $t->creditsAcquis, $t->moyenne])->toBe(['2025-2026', 60, 13.17])
+        ->and(array_map(fn (LigneUe $u): array => [$u->code, $u->mode, $u->anneeAcquisition], $t->ues))
+        ->toBe([['AU301', LigneUe::ACQUISE, null], ['AU302', LigneUe::CAPITALISEE, '2024-2025']])
+        // Une UE ne compte qu'une fois dans le diplôme.
+        ->and(collect($p->diplomes)->firstWhere('cle', 'M2-ACFP')->creditsCapitalises)->toBe(60)
+        ->and(collect($p->diplomes)->firstWhere('cle', 'M2-ACFP')->creditsDesUes)->toBeNull();
+});
+
+it('ne réunit rien hors de 60 crédits, dans une autre option, sans décision ou sans admission', function (int $credits, string $parcours, ?string $decision, string $jury): void {
+    $m2 = M2SurDeuxAnnees::construire($credits, $parcours, $decision);
+    app(ArchivesAcma::class)->transcrireDecision($m2, $jury, '13,17', false, 'PV n° 9/2026', 'PV du jury spécial signé', $this->responsable);
+
+    $t = collect($this->profil->pourAuditeur($this->lie->refresh())->tranches)->last();
+
+    expect($t->annee)->toBe('2025-2026')
+        ->and(array_map(fn (LigneUe $u): string => $u->mode, $t->ues))->toBe([LigneUe::ACQUISE, LigneUe::NON_ACQUISE])
+        ->and($t->creditsAcquis)->not->toBe(60);
+})->with([
+    'trop peu de crédits' => [30, 'ACFP', 'non_admis', 'admis'],
+    'trop de crédits' => [44, 'ACFP', 'non_admis', 'admis'],
+    'autre option' => [38, 'FFCP', 'non_admis', 'admis'],
+    'année sans décision' => [38, 'ACFP', null, 'admis'],
+    'pas admis' => [38, 'ACFP', 'non_admis', 'autorise_soutenir'],
+]);

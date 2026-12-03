@@ -48,6 +48,50 @@ final class ReleveHistoriqueActions
             });
     }
 
+    /** Aperçu filigrané, avant la délivrance : mêmes contrôles sauf le gel de l'archive. */
+    public static function apercu(): Action
+    {
+        return Action::make('apercuReleve')
+            ->label('Aperçu du relevé')
+            ->icon('heroicon-o-eye')
+            ->color('gray')
+            ->visible(fn (): bool => (bool) auth()->user()?->can(DocumentsHistoriques::PERMISSION))
+            ->modalHeading('Aperçu du relevé de notes')
+            ->modalDescription('Pour relecture : filigrané, sans numéro ni valeur. Rien n\'est délivré.')
+            ->form(fn (AcmaDossier $record): array => [
+                Forms\Components\Select::make('inscription')->label('Année et niveau')->required()->native(false)
+                    ->options(self::options($record)),
+            ])
+            ->modalSubmitActionLabel('Voir l\'aperçu')
+            ->action(function (array $data, AcmaDossier $record, Action $action): ?StreamedResponse {
+                $inscription = $record->inscriptions()->where('uuid', (string) $data['inscription'])->first();
+                if ($inscription === null) {
+                    $action->halt();
+
+                    return null;
+                }
+
+                return self::telechargerApercu($inscription, $action);
+            });
+    }
+
+    /** Aperçu du relevé, ou notification du motif d'indisponibilité. */
+    public static function telechargerApercu(AcmaInscription $inscription, ?Action $action = null): ?StreamedResponse
+    {
+        try {
+            $pdf = app(DocumentsHistoriques::class)->apercu($inscription, auth()->user());
+        } catch (InvalidArgumentException|AuthorizationException $e) {
+            Notification::make()->danger()->title('Aperçu indisponible')->body($e->getMessage())->send();
+            $action?->halt();
+
+            return null;
+        }
+
+        return response()->streamDownload(function () use ($pdf): void {
+            echo $pdf;
+        }, 'apercu-releve-'.$inscription->annee.'-'.$inscription->niveau.'.pdf', ['Content-Type' => 'application/pdf']);
+    }
+
     /** Téléchargement du relevé, ou notification du motif d'indisponibilité. */
     public static function telecharger(AcmaInscription $inscription, ?Action $action = null): ?StreamedResponse
     {

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Livewire\ProfilAcademiqueVue;
 use App\Models\AcmaDossier;
 use App\Models\AcmaInscription;
 use App\Models\Auditeur;
@@ -27,6 +28,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Livewire\Livewire;
 use Tests\Support\Acma\TransitAcma;
 
 uses()->group('acma', 'lmd');
@@ -189,4 +191,29 @@ it('délivre sur demande le relevé d\'une année d\'archive, jamais celui d\'un
     app(ArchivesAcma::class)->arbitrer($m1->dossier, 'non_lie', null, 'Personne différente, homonyme', $this->admin);
     expect(fn () => app(DemandesOfficielles::class)->document($requete->fresh()))->toThrow(InvalidArgumentException::class, 'plus disponible')
         ->and($profil->refresh()->estRevoque())->toBeTrue();
+});
+
+it('donne un aperçu du profil avant le gel, sans rien délivrer, mais jamais sans les décisions', function (): void {
+    expect($this->service->apercuIndisponible($this->lie))->toContain('n\'a pas de décision');
+    app(ArchivesAcma::class)->transcrireDecision(($this->m2)(), 'autorise_soutenir', '12,40', false, 'PV n° 4/2026', 'PV de délibération signé du M2', $this->responsable);
+
+    foreach (DocumentDelivre::PROFILS as $type) {
+        expect($this->service->apercu($type, $this->lie, $this->admin))->toStartWith('%PDF-');
+    }
+    expect(DocumentDelivre::query()->count())->toBe(0)
+        ->and($this->service->indisponibilite($this->lie))->toContain('pas encore gelée');
+    expect(fn () => $this->service->apercu(DocumentDelivre::PROFIL_SYNTHETIQUE, $this->lie, $this->responsable))->toThrow(AuthorizationException::class);
+    expect(fn () => $this->service->apercu('releve_notes', $this->lie, $this->admin))->toThrow(InvalidArgumentException::class, 'Type de profil');
+});
+
+it('propose l\'aperçu du profil dans l\'onglet, au seul titulaire du droit', function (): void {
+    app(ArchivesAcma::class)->transcrireDecision(($this->m2)(), 'autorise_soutenir', '12,40', false, 'PV n° 4/2026', 'PV de délibération signé du M2', $this->responsable);
+
+    $this->actingAs($this->admin);
+    Livewire::test(ProfilAcademiqueVue::class, ['auditeur' => $this->lie])->assertSee('Aperçu du profil synthétique')->assertSee('pas encore gelée')
+        ->call('apercu', DocumentDelivre::PROFIL_SYNTHETIQUE)->assertFileDownloaded('apercu-profil-synthetique.pdf');
+
+    $this->actingAs($this->responsable);
+    Livewire::test(ProfilAcademiqueVue::class, ['auditeur' => $this->lie])->assertDontSee('Aperçu du profil')
+        ->call('apercu', DocumentDelivre::PROFIL_SYNTHETIQUE)->assertForbidden();
 });
