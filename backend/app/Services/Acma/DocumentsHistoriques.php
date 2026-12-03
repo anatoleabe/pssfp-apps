@@ -16,6 +16,7 @@ use App\Services\Lmd\PermissionsLmd;
 use App\Services\Lmd\PresentationReleve;
 use App\Services\Lmd\SceauDocuments;
 use App\Support\Journaux;
+use App\Support\Pdf\Filigrane;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -110,15 +111,39 @@ final class DocumentsHistoriques
     }
 
     /**
+     * Aperçu du relevé, sans valeur : mêmes droits et mêmes contrôles que la délivrance, sauf le gel. Filigrane, ni numéro
+     * ni code ; rien n'est conservé.
+     *
+     * @throws AuthorizationException sans la permission
+     * @throws InvalidArgumentException préalable manquant (motif lisible)
+     */
+    public function apercu(AcmaInscription $inscription, User $auteur): string
+    {
+        if (! $auteur->can(self::PERMISSION)) {
+            throw new AuthorizationException('Geste réservé : permission '.self::PERMISSION.' requise.');
+        }
+        $pdf = $this->pdf($this->donnees($inscription, true), null, null);
+        activity(Journaux::ARCHIVES)->causedBy($auteur)->event('apercu_releve')
+            ->withProperties(['inscription' => $inscription->uuid])->log('Aperçu d\'un relevé de notes d\'archive');
+        $auditeur = $inscription->dossier?->auditeur;
+        if ($auditeur !== null) {
+            activity('lmd')->causedBy($auteur)->performedOn($auditeur)->event('apercu_releve')
+                ->withProperties(['inscription' => $inscription->uuid])->log('Aperçu d\'un relevé de notes d\'archive');
+        }
+
+        return $pdf;
+    }
+
+    /**
      * Contenu du relevé, préalables contrôlés.
      *
      * @return array{dossier: AcmaDossier, inscription: AcmaInscription, naissance: string, ues: list<array{semestre: string, code: string, intitule: string, intitule_en: ?string, credits: ?int, note: ?float, session: string, acquise: bool}>, credits_acquis: ?int, credits_programme: ?int, moyenne: ?float, mgp: ?float, mention: ?string, decision: string, source_decision: string, reprise_le: string, releve: array<string, mixed>}
      *
      * @throws InvalidArgumentException
      */
-    public function donnees(AcmaInscription $inscription): array
+    public function donnees(AcmaInscription $inscription, bool $apercu = false): array
     {
-        return $this->verifier($inscription);
+        return $this->verifier($inscription, $apercu);
     }
 
     /**
@@ -126,14 +151,18 @@ final class DocumentsHistoriques
      *
      * @throws InvalidArgumentException
      */
-    private function verifier(AcmaInscription $inscription): array
+    private function verifier(AcmaInscription $inscription, bool $apercu = false): array
     {
-        $gel = DB::table('acma_reprises')->where('statut', 'gelee')->orderByDesc('id')->first(['fin_at', 'gelee_at']);
-        if ($gel === null) {
-            throw new InvalidArgumentException('L\'archive ACMA n\'est pas encore gelée : les relevés se délivrent après la reprise finale.');
+        $reprise = DB::table('acma_reprises')->where('statut', 'gelee')->orderByDesc('id')->first(['fin_at', 'gelee_at']);
+        if ($reprise === null && $apercu) {
+            $reprise = DB::table('acma_reprises')->where('statut', 'appliquee')->orderByDesc('id')->first(['fin_at', 'gelee_at']);
+        }
+        if ($reprise === null) {
+            throw new InvalidArgumentException($apercu ? 'Aucune reprise d\'ACMA appliquée : il n\'y a rien à montrer.'
+                : 'L\'archive ACMA n\'est pas encore gelée : les relevés se délivrent après la reprise finale.');
         }
         $this->verifierPresence($inscription);
-        $dossier = $inscription->dossier()->with(['complements.auteur:id,name', 'auditeur'])->firstOrFail();
+        $dossier = $inscription->dossier()->with(['complements.auteur:id,name', 'auditeur', 'inscriptions.resultats.unite'])->firstOrFail();
         $resultats = $inscription->resultats()->whereNull('retire_de_la_source_at')->with('unite')->get();
         if ($resultats->isEmpty()) {
             throw new InvalidArgumentException('Aucune note dans ACMA pour '.$inscription->annee.' '.$inscription->niveau.'.');
@@ -152,6 +181,12 @@ final class DocumentsHistoriques
         $this->enRegle($dossier);
 
         $ues = TranchesArchive::ues($resultats, $retenus);
+        $reunies = TranchesArchive::avecCapitalisees($inscription, $dossier->inscriptions, $dossier->complements, $ues);
+        // Le relevé scellé ne changera plus : il attend ce qui manque aux années précédentes du même M2.
+        if ($reunies === null && TranchesArchive::avecCapitalisees($inscription, $dossier->inscriptions, $dossier->complements, $ues, true) !== null) {
+            throw new InvalidArgumentException('Ce M2 se complète d\'une année précédente sans décision ou aux notes en conflit : transcrivez son PV ou arbitrez ses notes depuis la fiche d\'archive.');
+        }
+        $ues = $reunies ?? $ues;
         $moyenne = TranchesArchive::moyenne($inscription, $dossier->complements);
         $libelleDecision = match ($decision['code']) {
             'admis' => 'Admis',
@@ -159,9 +194,9 @@ final class DocumentsHistoriques
             default => 'Non admis',
         };
         $source = TranchesArchive::sourceDecision($inscription, $dossier->complements);
-        $repriseLe = CarbonImmutable::parse($gel->fin_at ?? $gel->gelee_at)->timezone('Africa/Douala')->format('d/m/Y');
-        $creditsAcquis = $inscription->credits_acquis === null ? null : (int) $inscription->credits_acquis;
-        $creditsProgramme = $inscription->credits_programme === null ? null : (int) $inscription->credits_programme;
+        $repriseLe = CarbonImmutable::parse($reprise->fin_at ?? $reprise->gelee_at)->timezone('Africa/Douala')->format('d/m/Y');
+        $creditsAcquis = $reunies !== null ? CalculProfil::CREDITS_DIPLOME : ($inscription->credits_acquis === null ? null : (int) $inscription->credits_acquis);
+        $creditsProgramme = $reunies !== null ? CalculProfil::CREDITS_DIPLOME : ($inscription->credits_programme === null ? null : (int) $inscription->credits_programme);
         // Grille nationale (P1) : grade de chaque UE ; MGP et mention calculées comme au profil académique.
         $mgp = CalculProfil::mgp(TranchesArchive::lignes($ues));
         $mention = CalculProfil::mention($moyenne, $decision['code']);
@@ -178,7 +213,7 @@ final class DocumentsHistoriques
                 'ues' => array_map(fn (array $u): array => [
                     'code' => $u['code'], 'intitule' => $u['intitule'], 'intitule_en' => $u['intitule_en'], 'credits' => $u['credits'],
                     'note' => $u['note'], 'grade' => $u['note'] === null ? null : (RegleEvaluation::gradeNational($u['note'])['grade'] ?? null),
-                    'sem_ses' => $u['semestre'].($u['session'] === 'Rattrapage' ? ' · R' : ''), 'dec' => $u['acquise'] ? 'CA' : 'NC',
+                    'sem_ses' => $u['semestre'].($u['session'] === 'Rattrapage' ? ' · R' : ''), 'dec' => isset($u['annee_acquisition']) ? 'CA '.$u['annee_acquisition'] : ($u['acquise'] ? 'CA' : 'NC'),
                 ], $ues),
                 'totaux' => ['credits' => $creditsAcquis === null ? '—' : $creditsAcquis.($creditsProgramme ? ' / '.$creditsProgramme : ''),
                     'moyenne' => $moyenne, 'mgp' => $mgp, 'mention' => $mention, 'decision' => $libelleDecision],
@@ -222,15 +257,24 @@ final class DocumentsHistoriques
         }
     }
 
-    /** @param  array<string, mixed>  $donnees */
-    private function pdf(array $donnees, string $numero, string $code): string
+    /**
+     * Sans numéro ni code : aperçu filigrané, sans vérification possible.
+     *
+     * @param  array<string, mixed>  $donnees
+     */
+    private function pdf(array $donnees, ?string $numero, ?string $code): string
     {
-        $url = config('pssfp.candidature_app_url').'/verifier/'.$code;
-
-        return Pdf::loadView('pdf.lmd.releve-historique', [
-            'releve' => $donnees['releve'], 'numero' => $numero, 'code' => $code, 'url' => $url,
-            'qr' => 'data:image/svg+xml;base64,'.base64_encode((string) QrCode::format('svg')->size(110)->margin(0)->generate($url)),
+        $url = $code === null ? null : config('pssfp.candidature_app_url').'/verifier/'.$code;
+        $pdf = Pdf::loadView('pdf.lmd.releve-historique', [
+            'releve' => $donnees['releve'], 'numero' => $numero ?? '(aperçu)', 'code' => $code, 'url' => $url,
+            'qr' => $url === null ? null : 'data:image/svg+xml;base64,'.base64_encode((string) QrCode::format('svg')->size(110)->margin(0)->generate($url)),
             'edite_le' => now('Africa/Douala'),
-        ])->setPaper('a4', 'portrait')->output();
+        ])->setPaper('a4', 'portrait');
+        if ($code === null) {
+            $pdf->render();
+            Filigrane::apercu($pdf->getDomPDF());
+        }
+
+        return $pdf->output();
     }
 }

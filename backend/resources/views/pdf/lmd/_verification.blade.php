@@ -1,3 +1,6 @@
+@if ($qr === null)
+<p style="margin-top:6mm;font-size:8pt;color:#5C5C5C;"><strong>Aperçu sans valeur</strong>, édité le {{ $edite_le->format('d/m/Y') }} : ni numéro ni code de vérification. Le document délivré en portera un.</p>
+@else
 <table style="margin-top:8mm;">
   <tr>
     <td style="border:none;width:32mm;vertical-align:top;"><img src="{{ $qr }}" alt="" style="width:28mm;height:28mm;"></td>
@@ -9,3 +12,4 @@
     </td>
   </tr>
 </table>
+@endif

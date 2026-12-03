@@ -84,14 +84,37 @@ final class ProfilAcademiqueVue extends Component
         }, 'profil-'.$document->numero.'.pdf', ['Content-Type' => 'application/pdf']);
     }
 
+    /** Aperçu filigrané du profil : mêmes droits et contrôles que la délivrance, sauf le gel de l'archive. */
+    public function apercu(string $type): ?StreamedResponse
+    {
+        abort_unless(in_array($type, DocumentDelivre::PROFILS, true), 404);
+        abort_unless((bool) auth()->user()?->can(DocumentsProfil::PERMISSION), 403);
+        try {
+            $pdf = app(DocumentsProfil::class)->apercu($type, $this->auditeur ?? $this->dossier, auth()->user());
+        } catch (InvalidArgumentException|AuthorizationException $e) {
+            Notification::make()->danger()->title('Aperçu indisponible')->body($e->getMessage())->send();
+
+            return null;
+        }
+
+        return response()->streamDownload(function () use ($pdf): void {
+            echo $pdf;
+        }, 'apercu-'.str_replace('_', '-', $type).'.pdf', ['Content-Type' => 'application/pdf']);
+    }
+
     public function render(ProfilAcademique $service): View
     {
         $profil = $this->auditeur !== null ? $service->pourAuditeur($this->auditeur) : $service->pourDossierArchive($this->dossier);
         $peutDelivrer = (bool) auth()->user()?->can(DocumentsProfil::PERMISSION);
 
+        // Sur le profil déjà calculé : l'onglet ne le calcule qu'une fois.
+        $motifs = $peutDelivrer && ! $profil->vide() ? app(DocumentsProfil::class)->disponibilites($this->auditeur ?? $this->dossier, $profil) : null;
+
         return view('livewire.profil-academique', [
             'profil' => $profil, 'formation' => (string) config('formation.intitule'), 'peutDelivrer' => $peutDelivrer,
-            'indisponibilite' => $peutDelivrer && ! $profil->vide() ? app(DocumentsProfil::class)->indisponibilite($this->auditeur ?? $this->dossier) : null,
+            'indisponibilite' => $motifs['delivrance'] ?? null,
+            // Seul le gel manquant n'empêche pas l'aperçu.
+            'apercuPossible' => $motifs !== null && $motifs['apercu'] === null,
         ]);
     }
 
