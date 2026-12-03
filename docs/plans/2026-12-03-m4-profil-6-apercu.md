@@ -20,6 +20,9 @@ Accord du chef de projet du 03/12/2026 : « 22EFP…: il faut mélanger les deux
 3. **Mise en page.** Codes d'UE sur une ligne ; signature, vérification et N.B. ne se coupent pas ; le profil synthétique
    d'un parcours de deux ans tient sur une page.
 
+4. **Relevé retenu.** Le relevé d'un M2 admis qui se compléterait à 60 crédits d'une année précédente sans décision, ou aux notes en
+   conflit, attend cette décision : scellé, il ne changerait plus.
+
 ## Étapes
 
 1. `TranchesArchive` : UE capitalisées (tests : réunion à 60, refus hors 60, autre option, année sans décision, doublon d'UE).

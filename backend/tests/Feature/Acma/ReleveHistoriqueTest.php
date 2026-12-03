@@ -22,6 +22,7 @@ use App\Services\Acma\Reprise\RepriseAcma;
 use App\Services\Lmd\DocumentsOfficiels;
 use App\Services\Lmd\PresentationReleve;
 use App\Support\CandidatureObjectStorage;
+use App\Support\Journaux;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
@@ -284,12 +285,22 @@ it('montre au relevé du M2 admis les UE capitalisées l\'année précédente, e
         ->and($releve['totaux']['moyenne'])->toBe(13.17);
 });
 
+it('retient le relevé du M2 tant que l\'année qui le complète n\'a pas de décision', function (): void {
+    $m2 = M2SurDeuxAnnees::construire(decision: null);
+    app(ArchivesAcma::class)->transcrireDecision($m2, 'admis', '13,17', false, 'PV n° 9/2026', 'PV du jury spécial signé', $this->responsable);
+
+    expect(fn () => $this->service->donnees($m2, true))->toThrow(InvalidArgumentException::class, 'se complète d\'une année précédente');
+
+    app(ArchivesAcma::class)->transcrireDecision(($this->inscription)('90EFP001|2024-2025|AUCO5'), 'non_admis', null, true, 'PV n° 8/2025', 'PV du M2 signé', $this->responsable);
+    expect($this->service->donnees($m2->refresh(), true)['releve']['totaux']['credits'])->toBe('60 / 60');
+});
+
 it('donne un aperçu avant le gel, sans rien délivrer, aux mêmes contrôles et au seul titulaire du droit', function (): void {
     $inscription = ($this->inscription)('90EFP001|2024-2025|FPTC4');
 
     expect($this->service->apercu($inscription, $this->admin))->toStartWith('%PDF-')
         ->and(DocumentDelivre::query()->count())->toBe(0)
-        ->and(Activity::query()->where('event', 'apercu_releve')->count())->toBe(1);
+        ->and(Activity::query()->where('event', 'apercu_releve')->pluck('log_name')->sort()->values()->all())->toBe(collect([Journaux::ARCHIVES, 'lmd'])->sort()->values()->all());
     expect(fn () => $this->service->apercu(($this->inscription)('90EFP011|2025-2026|FPTC4'), $this->admin))->toThrow(InvalidArgumentException::class, 'Aucune note');
     expect(fn () => $this->service->apercu($inscription, $this->responsable))->toThrow(AuthorizationException::class);
     // La délivrance, elle, attend toujours le gel.
@@ -302,7 +313,7 @@ it('n\'imprime ni numéro, ni code, ni QR sur un aperçu', function (): void {
 
     $html = view('pdf.lmd.releve-historique', ['releve' => $releve, 'numero' => '(aperçu)', 'code' => null, 'url' => null, 'qr' => null, 'edite_le' => now()])->render();
 
-    expect($html)->toContain('Aperçu sans valeur')->not->toContain('verifier')->not->toContain('code de vérification :')->not->toContain('<img src=""');
+    expect($html)->toContain('Aperçu sans valeur')->not->toContain('Le Doyen')->not->toContain('seul exemplaire')->not->toContain('verifier')->not->toContain('code de vérification :')->not->toContain('<img src=""');
 });
 
 it('propose l\'aperçu du relevé sur la fiche d\'archive et sur la fiche de l\'auditeur, au seul administrateur', function (): void {

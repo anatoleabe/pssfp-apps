@@ -157,22 +157,23 @@ final class TranchesArchive
     /**
      * UE d'un M2 admis réunies avec celles acquises les années précédentes (même dossier, même option, décision connue),
      * quand l'ensemble fait exactement 60 crédits (chef de projet, 03/12/2026 : M2 fait sur deux années) ; null sinon. Une UE n'y
-     * figure qu'une fois : l'acquise de l'année l'emporte, la non acquise cède la place à la capitalisée.
+     * figure qu'une fois : l'acquise de l'année l'emporte, la non acquise cède la place à la capitalisée. $potentielles : sans
+     * attendre la décision des années précédentes ni l'arbitrage de leurs conflits (ce que la réunion donnerait alors).
      *
      * @param  Collection<int, AcmaInscription>  $inscriptions  du dossier, résultats chargés
      * @param  Collection<int, AcmaComplement>  $complements
      * @param  list<array{semestre: string, code: string, intitule: string, intitule_en: ?string, credits: ?int, note: ?float, session: string, acquise: bool, conflit?: bool}>  $ues  celles de l'année
      * @return list<array{semestre: string, code: string, intitule: string, intitule_en: ?string, credits: ?int, note: ?float, session: string, acquise: bool, conflit?: bool, annee_acquisition?: string}>|null
      */
-    public static function avecCapitalisees(AcmaInscription $inscription, Collection $inscriptions, Collection $complements, array $ues): ?array
+    public static function avecCapitalisees(AcmaInscription $inscription, Collection $inscriptions, Collection $complements, array $ues, bool $potentielles = false): ?array
     {
         if ($inscription->niveau !== 'M2' || blank($inscription->parcours) || ArchivesAcma::decision($inscription, $complements)['code'] !== Tranche::ADMIS) {
             return null;
         }
         $reunies = [];
         foreach ($ues as $u) {
-            // Une note en conflit n'est comptée nulle part : rien n'est réuni avant son arbitrage.
-            if ($u['conflit'] ?? false) {
+            // Ni note en conflit (comptée nulle part avant son arbitrage), ni UE sans code (confondue avec une autre).
+            if (($u['conflit'] ?? false) || $u['code'] === '—') {
                 return null;
             }
             if ($u['acquise']) {
@@ -185,10 +186,10 @@ final class TranchesArchive
         $retenus = $complements->where('champ', 'note_retenue')->pluck('resultat_id')->map(fn ($id): int => (int) $id)->all();
         $precedentes = $inscriptions->filter(fn (AcmaInscription $i): bool => $i->id !== $inscription->id && $i->retire_de_la_source_at === null
             && $i->niveau === 'M2' && $i->parcours === $inscription->parcours && $i->annee < $inscription->annee
-            && array_key_exists(ArchivesAcma::decision($i, $complements)['code'], self::DECISIONS))->sortBy('annee');
+            && ($potentielles || array_key_exists(ArchivesAcma::decision($i, $complements)['code'], self::DECISIONS)))->sortBy('annee');
         foreach ($precedentes as $precedente) {
-            foreach (self::ues($precedente->resultats->whereNull('retire_de_la_source_at'), $retenus) as $u) {
-                if ($u['acquise'] && ! isset($reunies[$u['code']])) {
+            foreach (self::ues($precedente->resultats->whereNull('retire_de_la_source_at'), $retenus, $potentielles) as $u) {
+                if ($u['acquise'] && $u['code'] !== '—' && ! isset($reunies[$u['code']])) {
                     $reunies[$u['code']] = $u + ['annee_acquisition' => (string) $precedente->annee];
                 }
             }

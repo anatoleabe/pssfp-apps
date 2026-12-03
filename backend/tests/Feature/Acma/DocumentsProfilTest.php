@@ -17,6 +17,7 @@ use App\Services\Acma\Reprise\RepriseAcma;
 use App\Services\Lmd\DemandesOfficielles;
 use App\Services\Lmd\DocumentsOfficiels;
 use App\Services\Lmd\DocumentsProfil;
+use App\Services\Lmd\ProfilAcademique;
 use App\Services\Lmd\Requetes;
 use App\Support\CandidatureObjectStorage;
 use Database\Seeders\RolePermissionSeeder;
@@ -29,6 +30,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Spatie\Activitylog\Models\Activity;
 use Tests\Support\Acma\TransitAcma;
 
 uses()->group('acma', 'lmd');
@@ -194,14 +196,26 @@ it('délivre sur demande le relevé d\'une année d\'archive, jamais celui d\'un
 });
 
 it('donne un aperçu du profil avant le gel, sans rien délivrer, mais jamais sans les décisions', function (): void {
-    expect($this->service->apercuIndisponible($this->lie))->toContain('n\'a pas de décision');
+    $profil = fn () => app(ProfilAcademique::class)->pourAuditeur($this->lie->refresh());
+    expect($this->service->disponibilites($this->lie, $profil())['apercu'])->toContain('n\'a pas de décision');
     app(ArchivesAcma::class)->transcrireDecision(($this->m2)(), 'autorise_soutenir', '12,40', false, 'PV n° 4/2026', 'PV de délibération signé du M2', $this->responsable);
 
     foreach (DocumentDelivre::PROFILS as $type) {
         expect($this->service->apercu($type, $this->lie, $this->admin))->toStartWith('%PDF-');
     }
     expect(DocumentDelivre::query()->count())->toBe(0)
+        ->and($this->service->disponibilites($this->lie, $profil()))->toBe(['delivrance' => 'L\'archive ACMA n\'est pas encore gelée : le profil se délivre après la reprise finale.', 'apercu' => null])
         ->and($this->service->indisponibilite($this->lie))->toContain('pas encore gelée');
+
+    // Après le gel, l'aperçu ne touche pas au profil en vigueur.
+    ($this->geler)();
+    $document = $this->service->obtenir(DocumentDelivre::PROFIL_SYNTHETIQUE, $this->lie, $this->admin);
+    $this->service->apercu(DocumentDelivre::PROFIL_SYNTHETIQUE, AcmaDossier::query()->where('matricule', '90EFP001')->firstOrFail(), $this->admin);
+    expect($document->refresh()->revoque_at)->toBeNull()
+        ->and(DocumentDelivre::query()->count())->toBe(1)
+        // Depuis la fiche d'archive liée comme depuis sa fiche : journalisé sur l'auditeur.
+        ->and(Activity::query()->where('event', 'apercu_profil')->where('subject_type', $this->lie->getMorphClass())->where('subject_id', $this->lie->id)->count())->toBe(3);
+
     expect(fn () => $this->service->apercu(DocumentDelivre::PROFIL_SYNTHETIQUE, $this->lie, $this->responsable))->toThrow(AuthorizationException::class);
     expect(fn () => $this->service->apercu('releve_notes', $this->lie, $this->admin))->toThrow(InvalidArgumentException::class, 'Type de profil');
 });

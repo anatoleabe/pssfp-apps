@@ -15,7 +15,7 @@ final class Filigrane
 
     private const ANGLE = -45.0;
 
-    private const OPACITE = 0.16;
+    private const OPACITE = 0.25;
 
     private const COULEUR = [0.54, 0.11, 0.11];
 

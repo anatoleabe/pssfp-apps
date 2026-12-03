@@ -107,14 +107,14 @@ final class ProfilAcademiqueVue extends Component
         $profil = $this->auditeur !== null ? $service->pourAuditeur($this->auditeur) : $service->pourDossierArchive($this->dossier);
         $peutDelivrer = (bool) auth()->user()?->can(DocumentsProfil::PERMISSION);
 
-        $indisponibilite = $peutDelivrer && ! $profil->vide() ? app(DocumentsProfil::class)->indisponibilite($this->auditeur ?? $this->dossier) : null;
+        // Sur le profil déjà calculé : l'onglet ne le calcule qu'une fois.
+        $motifs = $peutDelivrer && ! $profil->vide() ? app(DocumentsProfil::class)->disponibilites($this->auditeur ?? $this->dossier, $profil) : null;
 
         return view('livewire.profil-academique', [
             'profil' => $profil, 'formation' => (string) config('formation.intitule'), 'peutDelivrer' => $peutDelivrer,
-            'indisponibilite' => $indisponibilite,
-            // Délivrable, il a un aperçu ; sinon, seul le gel manquant n'empêche pas l'aperçu.
-            'apercuPossible' => $peutDelivrer && ! $profil->vide()
-                && ($indisponibilite === null || app(DocumentsProfil::class)->apercuIndisponible($this->auditeur ?? $this->dossier) === null),
+            'indisponibilite' => $motifs['delivrance'] ?? null,
+            // Seul le gel manquant n'empêche pas l'aperçu.
+            'apercuPossible' => $motifs !== null && $motifs['apercu'] === null,
         ]);
     }
 

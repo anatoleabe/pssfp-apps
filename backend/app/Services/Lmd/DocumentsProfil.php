@@ -123,6 +123,10 @@ final class DocumentsProfil
         if (! $auteur->can(self::PERMISSION)) {
             throw new AuthorizationException('Geste réservé : permission '.self::PERMISSION.' requise.');
         }
+        // Comme la délivrance : un dossier d'archive lié est celui de son auditeur, journal compris.
+        if ($titulaire instanceof AcmaDossier && $titulaire->auditeur !== null) {
+            $titulaire = $titulaire->auditeur;
+        }
         $pdf = $this->pdf($type, $this->donnees($titulaire, true), null, null);
         $journal = $titulaire instanceof Auditeur ? activity('lmd')->performedOn($titulaire) : activity(Journaux::ARCHIVES);
         $journal->causedBy($auteur)->event('apercu_profil')
@@ -132,16 +136,21 @@ final class DocumentsProfil
         return $pdf;
     }
 
-    /** Motif pour lequel l'aperçu ne peut pas être produit, ou null. */
-    public function apercuIndisponible(Auditeur|AcmaDossier $titulaire): ?string
+    /**
+     * Motifs d'indisponibilité de la délivrance et de l'aperçu (null : disponible), sur un profil déjà calculé.
+     *
+     * @return array{delivrance: ?string, apercu: ?string}
+     */
+    public function disponibilites(Auditeur|AcmaDossier $titulaire, Profil $profil): array
     {
         try {
-            $this->donnees($titulaire, true);
-
-            return null;
+            $this->donnees($titulaire, true, $profil);
+            $apercu = null;
         } catch (InvalidArgumentException $e) {
-            return $e->getMessage();
+            $apercu = $e->getMessage();
         }
+
+        return ['delivrance' => self::attenteDuGel($profil) ?? $apercu, 'apercu' => $apercu];
     }
 
     /**
@@ -151,12 +160,12 @@ final class DocumentsProfil
      *
      * @throws InvalidArgumentException
      */
-    public function donnees(Auditeur|AcmaDossier $titulaire, bool $apercu = false): array
+    public function donnees(Auditeur|AcmaDossier $titulaire, bool $apercu = false, ?Profil $profil = null): array
     {
         if ($titulaire instanceof AcmaDossier && $titulaire->auditeur !== null) {
             $titulaire = $titulaire->auditeur;
         }
-        $profil = $titulaire instanceof Auditeur ? $this->profils->pourAuditeur($titulaire) : $this->profils->pourDossierArchive($titulaire);
+        $profil ??= $titulaire instanceof Auditeur ? $this->profils->pourAuditeur($titulaire) : $this->profils->pourDossierArchive($titulaire);
         $this->verifier($profil, $apercu);
         $identite = $profil->identite;
         if ($titulaire instanceof Auditeur) {
@@ -197,11 +206,11 @@ final class DocumentsProfil
     /** @throws InvalidArgumentException */
     private function verifier(Profil $profil, bool $apercu = false): void
     {
-        $archive = array_filter($profil->tranches, fn (Tranche $t): bool => $t->source === Tranche::ACMA);
-        if (! $apercu && $archive !== [] && DB::table('acma_reprises')->where('statut', 'gelee')->doesntExist()) {
-            throw new InvalidArgumentException('L\'archive ACMA n\'est pas encore gelée : le profil se délivre après la reprise finale.');
+        $attente = $apercu ? null : self::attenteDuGel($profil);
+        if ($attente !== null) {
+            throw new InvalidArgumentException($attente);
         }
-        foreach ($archive as $t) {
+        foreach (self::tranchesArchive($profil) as $t) {
             if (! $t->definitive()) {
                 $double = array_filter($t->signalements, fn (string $m): bool => str_contains($m, 'en double')) !== [];
                 throw new InvalidArgumentException('L\'année '.$t->annee.' ('.self::niveau($t).') '.($double
@@ -215,6 +224,19 @@ final class DocumentsProfil
         if (array_filter($profil->tranches, fn (Tranche $t): bool => $t->definitive()) === []) {
             throw new InvalidArgumentException('Aucune année décidée par un jury : il n\'y a pas encore de profil à délivrer.');
         }
+    }
+
+    /** Motif d'attente du gel : seul un profil qui a des années d'archive l'attend. */
+    private static function attenteDuGel(Profil $profil): ?string
+    {
+        return self::tranchesArchive($profil) !== [] && DB::table('acma_reprises')->where('statut', 'gelee')->doesntExist()
+            ? 'L\'archive ACMA n\'est pas encore gelée : le profil se délivre après la reprise finale.' : null;
+    }
+
+    /** @return array<int, Tranche> */
+    private static function tranchesArchive(Profil $profil): array
+    {
+        return array_filter($profil->tranches, fn (Tranche $t): bool => $t->source === Tranche::ACMA);
     }
 
     /** R6 du lot 15e : un auditeur non en règle n'a pas ses documents, sauf levée de restriction. */

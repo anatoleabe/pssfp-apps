@@ -125,6 +125,11 @@ final class DocumentsHistoriques
         $pdf = $this->pdf($this->donnees($inscription, true), null, null);
         activity(Journaux::ARCHIVES)->causedBy($auteur)->event('apercu_releve')
             ->withProperties(['inscription' => $inscription->uuid])->log('Aperçu d\'un relevé de notes d\'archive');
+        $auditeur = $inscription->dossier?->auditeur;
+        if ($auditeur !== null) {
+            activity('lmd')->causedBy($auteur)->performedOn($auditeur)->event('apercu_releve')
+                ->withProperties(['inscription' => $inscription->uuid])->log('Aperçu d\'un relevé de notes d\'archive');
+        }
 
         return $pdf;
     }
@@ -153,7 +158,8 @@ final class DocumentsHistoriques
             $reprise = DB::table('acma_reprises')->where('statut', 'appliquee')->orderByDesc('id')->first(['fin_at', 'gelee_at']);
         }
         if ($reprise === null) {
-            throw new InvalidArgumentException('L\'archive ACMA n\'est pas encore gelée : les relevés se délivrent après la reprise finale.');
+            throw new InvalidArgumentException($apercu ? 'Aucune reprise d\'ACMA appliquée : il n\'y a rien à montrer.'
+                : 'L\'archive ACMA n\'est pas encore gelée : les relevés se délivrent après la reprise finale.');
         }
         $this->verifierPresence($inscription);
         $dossier = $inscription->dossier()->with(['complements.auteur:id,name', 'auditeur', 'inscriptions.resultats.unite'])->firstOrFail();
@@ -176,6 +182,10 @@ final class DocumentsHistoriques
 
         $ues = TranchesArchive::ues($resultats, $retenus);
         $reunies = TranchesArchive::avecCapitalisees($inscription, $dossier->inscriptions, $dossier->complements, $ues);
+        // Le relevé scellé ne changera plus : il attend ce qui manque aux années précédentes du même M2.
+        if ($reunies === null && TranchesArchive::avecCapitalisees($inscription, $dossier->inscriptions, $dossier->complements, $ues, true) !== null) {
+            throw new InvalidArgumentException('Ce M2 se complète d\'une année précédente sans décision ou aux notes en conflit : transcrivez son PV ou arbitrez ses notes depuis la fiche d\'archive.');
+        }
         $ues = $reunies ?? $ues;
         $moyenne = TranchesArchive::moyenne($inscription, $dossier->complements);
         $libelleDecision = match ($decision['code']) {
