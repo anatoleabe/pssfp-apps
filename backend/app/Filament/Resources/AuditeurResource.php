@@ -28,6 +28,7 @@ use App\Services\DocumentsAuditeurs\ParametresLettres;
 use App\Services\Lmd\PermissionsLmd;
 use App\Services\Scolarite\AccesEcampus;
 use App\Services\Scolarite\AnneeEnCours;
+use App\Services\Scolarite\CriteresListe;
 use App\Services\Scolarite\LibelleSituation;
 use App\Support\BelongsToModule;
 use Filament\Actions\MountableAction;
@@ -123,9 +124,11 @@ class AuditeurResource extends Resource
                 Tables\Filters\SelectFilter::make('situation')->label('Situation')
                     ->options([
                         LibelleSituation::NON_SOLDEE => 'Inscription non soldée',
+                        // Tous ceux qui ont réglé l'inscription : en retard, à jour ou tout payé (07/12/2026).
+                        CriteresListe::INSCRIPTION_SOLDEE => 'Droits d\'inscription soldés',
                         LibelleSituation::EN_RETARD => 'En retard (inscription soldée, tranche échue)',
                         LibelleSituation::A_JOUR => 'À jour',
-                        LibelleSituation::SOLDEE => 'Soldé',
+                        LibelleSituation::SOLDEE => 'Soldé (toute l\'année)',
                         LibelleSituation::SUSPENDUE => 'Année suspendue (reste non réclamé)',
                         LibelleSituation::SANS_INSCRIPTION => 'Barème manquant',
                     ])
@@ -137,6 +140,7 @@ class AuditeurResource extends Resource
                         LibelleSituation::A_JOUR => $query->whereHas('inscriptionCourante', fn (Builder $i) => $i->inscriptionSoldee()->whereNull('suspendue_at')
                             ->whereNot(fn (Builder $q) => $q->enRetard())
                             ->whereNot(fn (Builder $q) => $q->entierementSoldee())),
+                        CriteresListe::INSCRIPTION_SOLDEE => $query->whereHas('inscriptionCourante', fn (Builder $i) => $i->inscriptionSoldee()),
                         LibelleSituation::SOLDEE => $query->whereHas('inscriptionCourante', fn (Builder $i) => $i->entierementSoldee()),
                         LibelleSituation::SUSPENDUE => $query->whereHas('inscriptionCourante', fn (Builder $i) => $i->whereNotNull('suspendue_at')
                             ->whereNot(fn (Builder $q) => $q->entierementSoldee())),

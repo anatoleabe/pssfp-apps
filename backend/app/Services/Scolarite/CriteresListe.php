@@ -15,7 +15,9 @@ use InvalidArgumentException;
  *
  * Niveau et spécialité nuls : tous. La situation reprend les catégories de
  * LibelleSituation ; « non soldé » couvre tout auditeur qui doit encore de
- * l'argent (inscription non soldée, à jour ou en retard). Les dossiers retirés
+ * l'argent (inscription non soldée, à jour ou en retard) ; « droits d'inscription
+ * soldés » couvre tout auditeur qui a réglé l'inscription, tranches payées ou non.
+ * Les dossiers retirés
  * restent hors liste, sauf si l'agent coche « Inclure les dossiers retirés ».
  */
 final readonly class CriteresListe
@@ -28,9 +30,13 @@ final readonly class CriteresListe
 
     public const EN_RETARD = 'en_retard';
 
+    /** Droits d'inscription réglés, quelle que soit la suite (en retard, à jour ou tout payé) — demande du 07/12/2026. */
+    public const INSCRIPTION_SOLDEE = 'inscription_soldee';
+
     public const SITUATIONS = [
         self::TOUTES => 'Toutes',
-        self::SOLDE => 'Soldé',
+        self::INSCRIPTION_SOLDEE => 'Droits d\'inscription soldés',
+        self::SOLDE => 'Soldé (toute l\'année)',
         self::NON_SOLDE => 'Non soldé (reste à payer)',
         self::EN_RETARD => 'En retard (inscription soldée, tranche échue)',
     ];
