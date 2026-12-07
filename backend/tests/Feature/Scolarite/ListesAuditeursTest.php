@@ -142,6 +142,14 @@ it('filtre par situation, avec la même logique que la liste des auditeurs', fun
     'inscription soldée' => [CriteresListe::INSCRIPTION_SOLDEE, ['ABENA Essai', 'BEKONO Essai', 'DIBANGO Essai', 'ESSOMBA Essai']],
 ]);
 
+it('garde dans « droits d\'inscription soldés » une année suspendue dont l\'inscription est réglée', function (): void {
+    InscriptionAnnuelle::query()->whereHas('auditeur.candidature', fn ($c) => $c->where('nom', 'Bekono'))->firstOrFail()->forceFill(['suspendue_at' => now()])->save();
+
+    $tableau = ($this->listes)()->tableau(($this->criteres)(['situation' => CriteresListe::INSCRIPTION_SOLDEE, 'regroupement' => CriteresListe::SANS_REGROUPEMENT]));
+
+    expect(($this->noms)($tableau))->toContain('BEKONO Essai');
+});
+
 it('donne à chaque ligne ses montants et le libellé de sa situation', function (): void {
     $lignes = collect(($this->listes)()->tableau(($this->criteres)())['groupes'])->flatMap(fn (array $g) => $g['lignes'])->keyBy('nom');
 
