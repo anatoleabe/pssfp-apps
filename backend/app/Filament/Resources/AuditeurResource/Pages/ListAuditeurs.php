@@ -9,6 +9,7 @@ use App\Filament\Resources\CandidatureResource\LettresSigneesActions;
 use App\Models\BaremeScolarite;
 use App\Models\InscriptionAnnuelle;
 use App\Services\Scolarite\AnneeEnCours;
+use App\Services\Scolarite\CriteresListe;
 use App\Services\Scolarite\RegistreVersements;
 use App\Services\Scolarite\SituationFinanciereExcel;
 use Closure;
@@ -98,7 +99,7 @@ class ListAuditeurs extends ListRecords
                     $auditeurs = $this->getFilteredSortedTableQuery()->get();
                     activity('scolarite')->causedBy(auth()->user())->event('situation_exportee')
                         ->withProperties(['lignes' => $auditeurs->count()])->log('Situation financière exportée');
-                    $contenu = app(SituationFinanciereExcel::class)->generer($auditeurs);
+                    $contenu = app(SituationFinanciereExcel::class)->generer($auditeurs, $this->exporteAvecAvance());
 
                     return response()->streamDownload(function () use ($contenu): void {
                         echo $contenu;
@@ -152,6 +153,12 @@ class ListAuditeurs extends ListRecords
         return fn (Builder $query): Builder => $query->whereHas('inscriptions', fn (Builder $i) => $i->where('annee_academique', $annee)->where('niveau', $niveau));
     }
 
+    /** Sous le filtre « Droits d'inscription soldés », l'export se lit sans l'avance du compte (07/12/2026). */
+    public function exporteAvecAvance(): bool
+    {
+        return ($this->tableFilters['situation']['value'] ?? null) !== CriteresListe::INSCRIPTION_SOLDEE;
+    }
+
     private function descriptionExport(): string
     {
         $lignes = $this->getFilteredSortedTableQuery()->count();
@@ -173,6 +180,6 @@ class ListAuditeurs extends ListRecords
 
         return ($lignes === 1 ? '1 auditeur' : $lignes.' auditeurs').', comme la liste affichée'
             .($criteres === [] ? ' (sans filtre)' : ' : '.implode(' · ', $criteres)).'. '
-            .'Colonnes : '.implode(', ', SituationFinanciereExcel::ENTETES).'. Ni téléphone ni e-mail.';
+            .'Colonnes : '.implode(', ', SituationFinanciereExcel::entetes($this->exporteAvecAvance())).'. Ni téléphone ni e-mail.';
     }
 }

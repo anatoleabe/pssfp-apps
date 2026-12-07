@@ -290,6 +290,26 @@ it('exporte « Versé » imputé à l\'année et l\'avance dans une colonne L, s
         ->and($feuille->getCell('L'.$ligne($this->bruno))->getValue())->toBe(0);
 });
 
+it('exporte sans la colonne « Avance » quand on le demande, « Dont à confirmer » venant en colonne L', function (): void {
+    Versement::factory()->create(['inscription_annuelle_id' => $this->fiche->inscriptionCourante->id, 'montant' => 1285000]);
+    $contenu = app(SituationFinanciereExcel::class)->generer(Auditeur::query()->with(['candidature.campagne', 'inscriptionCourante.bareme'])->get(), avecAvance: false);
+    $fichier = tempnam(sys_get_temp_dir(), 'sit').'.xlsx';
+    file_put_contents($fichier, $contenu);
+    $lignes = IOFactory::load($fichier)->getActiveSheet()->toArray();
+    unlink($fichier);
+
+    expect($lignes[0])->toBe(['Matricule', 'Nom', 'Prénom', 'Promotion', 'Niveau', 'Année', 'Dû', 'Remise', 'Versé', 'Reste', 'Situation', 'Dont à confirmer'])
+        ->and(collect($lignes)->every(fn (array $l): bool => count($l) === 12))->toBeTrue();
+});
+
+it('retire l\'avance de l\'export seulement sous le filtre « droits d\'inscription soldés »', function (): void {
+    $this->actingAs(($this->compte)('service_financier'));
+
+    expect($this->livewire(ListAuditeurs::class)->instance()->exporteAvecAvance())->toBeTrue()
+        ->and($this->livewire(ListAuditeurs::class)->filterTable('situation', 'soldee')->instance()->exporteAvecAvance())->toBeTrue()
+        ->and($this->livewire(ListAuditeurs::class)->filterTable('situation', 'inscription_soldee')->instance()->exporteAvecAvance())->toBeFalse();
+});
+
 it('cache l\'export à qui n\'a pas le droit', function (): void {
     $agent = ($this->compte)('service_financier');
     $agent->revokePermissionTo('scolarite.export');

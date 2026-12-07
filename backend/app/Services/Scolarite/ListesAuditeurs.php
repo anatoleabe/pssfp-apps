@@ -250,6 +250,8 @@ final class ListesAuditeurs
             'edite_le' => CarbonImmutable::now(InscriptionAnnuelle::FUSEAU),
             'logo' => self::logo(),
             'apercu' => $apercu,
+            // Demande du 07/12/2026 : la liste des droits d'inscription soldés se lit sans l'avance du compte.
+            'avec_avance' => $criteres->situation !== CriteresListe::INSCRIPTION_SOLDEE,
         ])->render();
     }
 
