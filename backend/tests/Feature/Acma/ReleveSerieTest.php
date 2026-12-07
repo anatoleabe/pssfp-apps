@@ -8,16 +8,22 @@ use App\Jobs\AssemblerLiasseReleves;
 use App\Jobs\ProduireLotReleves;
 use App\Models\AcmaInscription;
 use App\Models\AcmaLiasseReleves;
+use App\Models\Auditeur;
+use App\Models\BaremeScolarite;
 use App\Models\DocumentDelivre;
+use App\Models\InscriptionAnnuelle;
 use App\Models\User;
+use App\Models\Versement;
 use App\Services\Acma\DocumentsHistoriques;
 use App\Services\Acma\ReleveSerie;
 use App\Services\Acma\Reprise\GelArchive;
 use App\Services\Acma\Reprise\RepriseAcma;
+use App\Services\Lmd\DocumentsOfficiels;
 use App\Support\CandidatureObjectStorage;
 use App\Support\Journaux;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -27,6 +33,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Spatie\Activitylog\Models\Activity;
+use Spatie\Permission\PermissionRegistrar;
 use Tests\Support\Acma\TransitAcma;
 
 uses()->group('acma');
@@ -41,6 +48,9 @@ beforeEach(function (): void {
     Http::fake();
     $this->seed(RolePermissionSeeder::class);
     $this->compte = fn (string $role): User => tap(User::factory()->create(['email' => $role.'-'.Str::random(6).'@pssfp.local', 'name' => 'Agent '.$role]), fn (User $u) => $u->assignRole($role));
+    // 90EFP001 est lié automatiquement à cet auditeur de la plateforme (matricule, naissance et noms concordants).
+    $this->lie = Auditeur::factory()->create();
+    matriculeDeTest($this->lie->candidature, ['matricule' => '90EFP001', 'nom' => 'ALPHA', 'prenom' => 'Béta', 'epouse' => null, 'date_naissance' => '1985-03-12']);
     TransitAcma::construire();
     app(RepriseAcma::class)->executer(($this->compte)('admin'), null, true);
     $this->admin = ($this->compte)('admin');
@@ -251,4 +261,116 @@ it('liste les liasses de l\'utilisateur et ne télécharge la liasse que pour so
     $this->actingAs(($this->compte)('scolarite_responsable'))->get($lien)->assertNotFound();
     auth()->logout();
     $this->get($lien)->assertRedirect();
+});
+
+it('reprend la tâche, sans rien refuser, quand le stockage est momentanément indisponible', function (): void {
+    Bus::fake();
+    ($this->geler)();
+    $liasse = $this->serie->lancer('2024-2025', 'M1', $this->admin);
+    $panne = Mockery::mock(Filesystem::class);
+    $panne->shouldReceive('put')->andReturnFalse();
+    Storage::set(CandidatureObjectStorage::DISK, $panne);
+
+    expect(fn () => (new ProduireLotReleves($liasse->id, $liasse->inscriptions))->handle($this->serie))->toThrow(InvalidArgumentException::class)
+        ->and($liasse->fresh()->resultats)->toBe([])
+        ->and(DocumentDelivre::query()->count())->toBe(0);
+});
+
+it('imprime un motif neutre, jamais le retard de paiement, en face du matricule', function (): void {
+    Bus::fake();
+    ($this->geler)();
+    $bareme = BaremeScolarite::factory()->create(['annee_academique' => '2026-2027', 'niveau' => 'M2', 'tranche1_echeance' => now()->subMonth()->toDateString()]);
+    $courante = InscriptionAnnuelle::factory()->create(['auditeur_id' => $this->lie->id, 'bareme_id' => $bareme->id]);
+    Versement::factory()->create(['inscription_annuelle_id' => $courante->id, 'montant' => $bareme->montant_inscription]);
+
+    $liasse = ($this->produire)($this->serie->lancer('2024-2025', 'M1', $this->admin));
+    $refus = collect($this->serie->bilan($liasse)['refuses'])->firstWhere('matricule', '90EFP001');
+
+    expect($refus['motif'])->toBe(ReleveSerie::MOTIF_RETENU)
+        ->and(json_encode($liasse->resultats, JSON_UNESCAPED_UNICODE))->not->toContain('frais de scolarité');
+});
+
+it('libère une liasse restée en cours sans activité depuis 30 minutes', function (): void {
+    Bus::fake();
+    $bloquee = $this->serie->lancer('2025-2026', 'M1', $this->admin);
+
+    $this->travel(ReleveSerie::INACTIVITE_MINUTES + 1)->minutes();
+    $nouvelle = $this->serie->lancer('2025-2026', 'M1', $this->admin);
+
+    expect($bloquee->fresh()->statut)->toBe(AcmaLiasseReleves::ECHEC)->and($nouvelle->statut)->toBe(AcmaLiasseReleves::EN_ATTENTE);
+});
+
+it('compte un relevé révoqué depuis sa délivrance parmi les refusés, une seule fois', function (): void {
+    Bus::fake();
+    ($this->geler)();
+    $liasse = $this->serie->lancer('2025-2026', 'M1', $this->admin);
+    (new ProduireLotReleves($liasse->id, $liasse->inscriptions))->handle($this->serie);
+    $avant = $this->serie->bilan($liasse->fresh())['nombres'];
+    app(DocumentsOfficiels::class)->revoquer(DocumentDelivre::query()->firstOrFail(), 'Erreur de saisie constatée', $this->admin);
+
+    $bilan = $this->serie->bilan($liasse->fresh());
+
+    expect($bilan['nombres']['nb_delivres'])->toBe($avant['nb_delivres'] - 1)
+        ->and($bilan['nombres']['nb_refuses'])->toBe($avant['nb_refuses'] + 1)
+        ->and(array_sum($bilan['nombres']))->toBe(7)
+        ->and(collect($bilan['refuses'])->pluck('motif')->all())->toContain(ReleveSerie::MOTIF_REVOQUE);
+});
+
+it('met un relevé illisible parmi les refusés au lieu de faire échouer la liasse', function (): void {
+    Bus::fake();
+    ($this->geler)();
+    $liasse = $this->serie->lancer('2025-2026', 'M1', $this->admin);
+    (new ProduireLotReleves($liasse->id, $liasse->inscriptions))->handle($this->serie);
+    Storage::disk(CandidatureObjectStorage::DISK)->put(DocumentDelivre::query()->firstOrFail()->chemin, '%PDF abîmé');
+    $avant = $this->serie->bilan($liasse->fresh())['nombres'];
+
+    (new AssemblerLiasseReleves($liasse->id))->handle($this->serie);
+    $liasse->refresh();
+
+    expect($liasse->statut)->toBe(AcmaLiasseReleves::PRETE)
+        ->and($liasse->nb_delivres)->toBe($avant['nb_delivres'] - 1)
+        ->and($liasse->nb_refuses)->toBe($avant['nb_refuses'] + 1)
+        ->and($liasse->nb_delivres + $liasse->nb_reutilises + $liasse->nb_refuses)->toBe(7);
+});
+
+it('retire la liasse à un auteur qui a perdu le droit, et journalise chaque téléchargement', function (): void {
+    config()->set('pssfp.filament.require_2fa', false);
+    Bus::fake();
+    ($this->geler)();
+    $liasse = ($this->produire)($this->serie->lancer('2024-2025', 'M1', $this->admin));
+    $lien = route('filament.admin.archives-acma.liasse', $liasse);
+
+    $this->actingAs($this->admin)->get($lien)->assertOk();
+    expect(Activity::query()->where('event', 'liasse_releves_telechargee')->sole()->properties->toArray())
+        ->toBe(['annee' => '2024-2025', 'niveau' => 'M1']);
+
+    $this->admin->syncRoles(['scolarite_responsable']);
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    $this->actingAs($this->admin->fresh())->get($lien)->assertNotFound();
+    expect(Activity::query()->where('event', 'liasse_releves_telechargee')->count())->toBe(1);
+});
+
+it('exige la double authentification et un identifiant valide pour télécharger une liasse', function (): void {
+    config()->set('pssfp.filament.require_2fa', true);
+    Bus::fake();
+    ($this->geler)();
+    $liasse = ($this->produire)($this->serie->lancer('2024-2025', 'M1', $this->admin));
+
+    $this->actingAs($this->admin)->get(route('filament.admin.archives-acma.liasse', $liasse))->assertRedirect();
+    config()->set('pssfp.filament.require_2fa', false);
+    $this->actingAs($this->admin)->get('/admin/archives-acma/liasses/pas-un-uuid')->assertNotFound();
+});
+
+it('purge aussi le fichier d\'un assemblage interrompu, resté sans chemin', function (): void {
+    Bus::fake();
+    $liasse = $this->serie->lancer('2025-2026', 'M1', $this->admin);
+    $this->serie->echouer($liasse->id);
+    $orphelin = ReleveSerie::DOSSIER.'/'.$liasse->uuid.'.pdf';
+    Storage::disk(CandidatureObjectStorage::DISK)->put($orphelin, '%PDF');
+
+    $this->travelTo(now()->addDays(AcmaLiasseReleves::DUREE_JOURS)->addMinute());
+    $this->artisan('model:prune', ['--model' => [AcmaLiasseReleves::class]])->assertSuccessful();
+
+    expect(AcmaLiasseReleves::query()->count())->toBe(0);
+    Storage::disk(CandidatureObjectStorage::DISK)->assertMissing($orphelin);
 });

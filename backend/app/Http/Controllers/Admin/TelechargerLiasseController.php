@@ -32,8 +32,11 @@ final class TelechargerLiasseController extends Controller
         }
 
         return response()->stream(function () use ($flux): void {
-            fpassthru($flux);
-            fclose($flux);
+            try {
+                fpassthru($flux);
+            } finally {
+                fclose($flux);
+            }
         }, 200, [
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => 'attachment; filename="releves-'.$liasse->niveau.'-'.$liasse->annee.'.pdf"',

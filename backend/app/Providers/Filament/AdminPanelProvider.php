@@ -151,7 +151,7 @@ final class AdminPanelProvider extends PanelProvider
                 Route::get('auditeurs/{auditeur}/ecampus', OuvrirCompteEcampusController::class)
                     ->name('auditeurs.ecampus');
                 Route::get('archives-acma/liasses/{liasse}', TelechargerLiasseController::class)
-                    ->name('archives-acma.liasse');
+                    ->whereUuid('liasse')->name('archives-acma.liasse');
             });
     }
 }

@@ -15,6 +15,7 @@ use App\Support\CandidatureObjectStorage;
 use App\Support\Journaux;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Bus;
@@ -31,7 +32,8 @@ use Throwable;
  * (ou garde celui déjà délivré) ; la liasse les réunit, dans l'ordre alphabétique, derrière une page de garde.
  *
  * La production tourne en file d'attente, par lots rejouables : un résultat déjà noté n'est jamais réécrit, et
- * `DocumentsHistoriques::obtenir()` rend le relevé déjà délivré sans nouveau numéro.
+ * `DocumentsHistoriques::obtenir()` rend le relevé déjà délivré sans nouveau numéro. Seul un préalable manquant est un
+ * refus ; une panne passagère fait reprendre la tâche.
  */
 final class ReleveSerie
 {
@@ -47,6 +49,18 @@ final class ReleveSerie
 
     public const REFUSE = 'refuse';
 
+    /** Sans activité depuis ce délai, une liasse « en cours » est tenue pour perdue (file vidée, envoi raté). */
+    public const INACTIVITE_MINUTES = 30;
+
+    /** Page de garde imprimée : jamais la situation financière d'un auditeur en face de son matricule. */
+    public const MOTIF_RETENU = 'Relevé retenu : situation administrative à régulariser (voir la fiche).';
+
+    public const MOTIF_TECHNIQUE = 'Erreur technique : relevé non produit (voir « Erreurs techniques »). Relancez la série.';
+
+    public const MOTIF_ILLISIBLE = 'Relevé délivré mais illisible dans le stockage. Relancez la série.';
+
+    public const MOTIF_REVOQUE = 'Relevé révoqué depuis sa délivrance. Relancez la série.';
+
     public function __construct(private readonly DocumentsHistoriques $releves, private readonly DocumentsOfficiels $officiels) {}
 
     /** @return array<string, string> années de l'archive, la plus récente d'abord */
@@ -56,15 +70,24 @@ final class ReleveSerie
             ->pluck('annee')->mapWithKeys(fn (string $a): array => [$a => $a])->all();
     }
 
-    /** @return Collection<int, AcmaInscription> inscriptions vivantes de l'année et du niveau, par ordre alphabétique du nom */
+    /**
+     * Inscriptions vivantes de l'année et du niveau, par ordre alphabétique du nom. Le tri se fait ici, sans les accents :
+     * la base de production trie en `C.UTF-8`, où « É » passerait après « Z ».
+     *
+     * @return Collection<int, AcmaInscription>
+     */
     public function inscriptions(string $annee, string $niveau): Collection
     {
         return AcmaInscription::query()->select('acma_inscriptions.*')
             ->join('acma_dossiers', 'acma_dossiers.id', '=', 'acma_inscriptions.dossier_id')
             ->where('acma_inscriptions.annee', $annee)->where('acma_inscriptions.niveau', $niveau)
             ->whereNull('acma_inscriptions.retire_de_la_source_at')->whereNull('acma_dossiers.retire_de_la_source_at')
-            ->orderBy('acma_dossiers.nom_complet')->orderBy('acma_dossiers.matricule')->orderBy('acma_inscriptions.id')
-            ->get();
+            ->with('dossier:id,matricule,nom_complet')->get()
+            ->sortBy([
+                fn (AcmaInscription $a, AcmaInscription $b): int => strcmp(self::cleTri($a), self::cleTri($b)),
+                fn (AcmaInscription $a, AcmaInscription $b): int => strcmp((string) $a->dossier?->matricule, (string) $b->dossier?->matricule),
+                fn (AcmaInscription $a, AcmaInscription $b): int => $a->id <=> $b->id,
+            ])->values();
     }
 
     /**
@@ -106,6 +129,11 @@ final class ReleveSerie
         if ($ids === []) {
             throw new InvalidArgumentException('Aucune inscription '.$niveau.' en '.$annee.' dans l\'archive.');
         }
+        // Une liasse restée « en cours » sans activité (file vidée, tâche perdue) ne bloque pas une nouvelle demande.
+        AcmaLiasseReleves::query()->where('auteur_id', $auteur->id)->where('annee', $annee)->where('niveau', $niveau)
+            ->whereIn('statut', [AcmaLiasseReleves::EN_ATTENTE, AcmaLiasseReleves::EN_COURS])
+            ->where('updated_at', '<', now()->subMinutes(self::INACTIVITE_MINUTES))
+            ->update(['statut' => AcmaLiasseReleves::ECHEC, 'termine_at' => now()]);
         try {
             // Point de sauvegarde : le refus de l'index unique n'annule pas la transaction de l'appelant.
             $liasse = DB::transaction(fn (): AcmaLiasseReleves => AcmaLiasseReleves::query()->create([
@@ -116,7 +144,13 @@ final class ReleveSerie
             throw new InvalidArgumentException('Une liasse '.$niveau.' '.$annee.' est déjà en cours : attendez qu\'elle soit prête.');
         }
         $taches = array_map(fn (array $lot): ProduireLotReleves => new ProduireLotReleves($liasse->id, $lot), array_chunk($ids, self::TAILLE_LOT));
-        Bus::chain([...$taches, new AssemblerLiasseReleves($liasse->id)])->dispatch();
+        try {
+            Bus::chain([...$taches, new AssemblerLiasseReleves($liasse->id)])->dispatch();
+        } catch (Throwable $e) {
+            $this->echouer($liasse->id);
+
+            throw $e;
+        }
 
         return $liasse;
     }
@@ -129,7 +163,7 @@ final class ReleveSerie
     public function traiterLot(AcmaLiasseReleves $liasse, array $ids): void
     {
         AcmaLiasseReleves::query()->whereKey($liasse->id)->where('statut', AcmaLiasseReleves::EN_ATTENTE)
-            ->update(['statut' => AcmaLiasseReleves::EN_COURS]);
+            ->update(['statut' => AcmaLiasseReleves::EN_COURS, 'updated_at' => now()]);
         $auteur = $liasse->auteur()->firstOrFail();
         $dejaNotes = $liasse->fresh()?->resultats ?? [];
         foreach ($ids as $id) {
@@ -144,12 +178,26 @@ final class ReleveSerie
     public function assembler(AcmaLiasseReleves $liasse): void
     {
         $liasse->refresh();
-        ['nombres' => $nombres, 'refuses' => $refuses, 'a_verifier' => $aVerifier, 'documents' => $documents] = $this->bilan($liasse);
+        $bilan = $this->bilan($liasse);
+        // Un relevé illisible (stockage, empreinte) rejoint les refusés au lieu de faire échouer toute la liasse.
+        $documents = [];
+        foreach ($bilan['documents'] as $i => $document) {
+            try {
+                $this->officiels->contenu($document);
+                $documents[] = $document;
+            } catch (Throwable $e) {
+                report($e);
+                $bilan['refuses'][] = ['matricule' => $bilan['matricules'][$i], 'motif' => self::MOTIF_ILLISIBLE];
+                $bilan['nombres'][$bilan['resultats'][$i] === self::DELIVRE ? 'nb_delivres' : 'nb_reutilises']--;
+                $bilan['nombres']['nb_refuses']++;
+            }
+        }
         $chemin = self::DOSSIER.'/'.$liasse->uuid.'.pdf';
-        $pdf = $this->fusionner($this->garde($liasse, $nombres, $refuses, $aVerifier), $documents);
+        $pdf = $this->fusionner($this->garde($liasse, $bilan['nombres'], $bilan['refuses'], $bilan['a_verifier']), $documents);
         if (! Storage::disk(CandidatureObjectStorage::DISK)->put($chemin, $pdf)) {
             throw new InvalidArgumentException('La liasse n\'a pas pu être enregistrée.');
         }
+        $nombres = $bilan['nombres'];
         $liasse->forceFill([...$nombres, 'chemin' => $chemin, 'statut' => AcmaLiasseReleves::PRETE, 'termine_at' => now()])->save();
         activity(Journaux::ARCHIVES)->causedBy($liasse->auteur)->event('liasse_releves')
             ->withProperties(['annee' => $liasse->annee, 'niveau' => $liasse->niveau, 'delivres' => $nombres['nb_delivres'],
@@ -159,39 +207,39 @@ final class ReleveSerie
 
     /**
      * Ce que porte la liasse, dans son ordre : relevés en vigueur, refusés (matricule et motif), « admis sans toutes les
-     * UE » à vérifier (R7, matricule seul), nombres.
+     * UE » à vérifier (R7, matricule seul), et les nombres, comptés sur ce qui est réellement imprimé.
      *
-     * @return array{nombres: array{nb_delivres: int, nb_reutilises: int, nb_refuses: int}, refuses: list<array{matricule: string, motif: string}>, a_verifier: list<string>, documents: list<DocumentDelivre>}
+     * @return array{nombres: array{nb_delivres: int, nb_reutilises: int, nb_refuses: int}, refuses: list<array{matricule: string, motif: string}>, a_verifier: list<string>, documents: list<DocumentDelivre>, matricules: list<string>, resultats: list<string>}
      */
     public function bilan(AcmaLiasseReleves $liasse): array
     {
         $resultats = $liasse->resultats;
         $inscriptions = AcmaInscription::query()->with('dossier:id,matricule')->whereKey($liasse->inscriptions)->get()->keyBy('id');
-        $refuses = [];
-        $documents = [];
-        $aVerifier = [];
+        $releves = DocumentDelivre::query()->where('type', DocumentDelivre::RELEVE_HISTORIQUE)->whereNull('revoque_at')
+            ->whereIn('acma_inscription_id', $liasse->inscriptions)->get()->keyBy('acma_inscription_id');
+        $bilan = ['nombres' => ['nb_delivres' => 0, 'nb_reutilises' => 0, 'nb_refuses' => 0], 'refuses' => [], 'a_verifier' => [],
+            'documents' => [], 'matricules' => [], 'resultats' => []];
         foreach ($liasse->inscriptions as $id) {
             $inscription = $inscriptions->get($id);
             $resultat = $resultats[(string) $id] ?? ['r' => self::REFUSE, 'm' => 'Non traitée.'];
             $matricule = (string) ($inscription?->dossier?->matricule ?? '—');
-            $document = $inscription === null || $resultat['r'] === self::REFUSE ? null : DocumentsHistoriques::releve($inscription);
+            $document = $inscription === null || $resultat['r'] === self::REFUSE ? null : $releves->get($id);
             if ($document === null) {
-                $refuses[] = ['matricule' => $matricule, 'motif' => $resultat['m'] ?? 'Relevé introuvable.'];
+                $bilan['refuses'][] = ['matricule' => $matricule, 'motif' => $resultat['m'] ?? self::MOTIF_REVOQUE];
+                $bilan['nombres']['nb_refuses']++;
 
                 continue;
             }
-            $documents[] = $document;
+            $bilan['documents'][] = $document;
+            $bilan['matricules'][] = $matricule;
+            $bilan['resultats'][] = $resultat['r'];
+            $bilan['nombres'][$resultat['r'] === self::DELIVRE ? 'nb_delivres' : 'nb_reutilises']++;
             if (in_array('admis_sans_toutes_les_ue', $inscription->signalements ?? [], true)) {
-                $aVerifier[] = $matricule;
+                $bilan['a_verifier'][] = $matricule;
             }
         }
-        $nombres = [
-            'nb_delivres' => count(array_filter($resultats, fn (array $r): bool => $r['r'] === self::DELIVRE)),
-            'nb_reutilises' => count(array_filter($resultats, fn (array $r): bool => $r['r'] === self::REUTILISE)),
-            'nb_refuses' => count($refuses),
-        ];
 
-        return ['nombres' => $nombres, 'refuses' => $refuses, 'a_verifier' => $aVerifier, 'documents' => $documents];
+        return $bilan;
     }
 
     public function echouer(int $liasseId): void
@@ -201,16 +249,17 @@ final class ReleveSerie
     }
 
     /**
-     * Flux du fichier, pour un envoi par morceaux : une liasse de 300 relevés pèse une trentaine de Mo.
+     * Flux du fichier, pour un envoi par morceaux : une liasse de 300 relevés pèse une trentaine de Mo. Chaque
+     * téléchargement est journalisé (année et niveau, sans nom) : la liasse porte les données de centaines de personnes.
      *
      * @return resource
      *
-     * @throws AuthorizationException ni auteur, ni prête, ou expirée
+     * @throws AuthorizationException ni auteur, ni droit, ni prête, ou expirée
      * @throws InvalidArgumentException fichier illisible
      */
     public function flux(AcmaLiasseReleves $liasse, ?User $user)
     {
-        if (! $liasse->telechargeablePar($user)) {
+        if ($user === null || ! $liasse->telechargeablePar($user)) {
             throw new AuthorizationException('Cette liasse n\'est pas disponible.');
         }
         try {
@@ -222,6 +271,8 @@ final class ReleveSerie
         if (! is_resource($flux)) {
             throw new InvalidArgumentException('La liasse est momentanément indisponible : réessayez plus tard.');
         }
+        activity(Journaux::ARCHIVES)->causedBy($user)->performedOn($liasse)->event('liasse_releves_telechargee')
+            ->withProperties(['annee' => $liasse->annee, 'niveau' => $liasse->niveau])->log('Liasse de relevés d\'archive téléchargée');
 
         return $flux;
     }
@@ -235,8 +286,22 @@ final class ReleveSerie
         }
         try {
             $document = $this->releves->obtenir($inscription, $auteur);
-        } catch (InvalidArgumentException|AuthorizationException $e) {
+        } catch (AuthorizationException $e) {
             return ['r' => self::REFUSE, 'm' => $e->getMessage()];
+        } catch (InvalidArgumentException $e) {
+            // Préalables remplis : l'échec est passager (stockage indisponible), la tâche est reprise.
+            if ($this->releves->indisponibilite($inscription) === null) {
+                throw $e;
+            }
+
+            return ['r' => self::REFUSE, 'm' => $e->getMessage() === DocumentsHistoriques::MOTIF_IMPAYE ? self::MOTIF_RETENU : $e->getMessage()];
+        } catch (QueryException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            // Anomalie propre à ce dossier : elle ne bloque pas toute la série.
+            report($e);
+
+            return ['r' => self::REFUSE, 'm' => self::MOTIF_TECHNIQUE];
         }
 
         // Délivré par cette liasse, même si la tâche a été reprise après sa délivrance.
@@ -247,7 +312,8 @@ final class ReleveSerie
     /** @param  array{r: string, m?: string}  $resultat */
     private function noter(AcmaLiasseReleves $liasse, int $id, array $resultat): void
     {
-        // Le résultat déjà noté l'emporte (à droite de ||) : une tâche rejouée ne le réécrit pas.
+        // SQL brut, ADR-0011 (opérateurs jsonb) : le résultat déjà noté l'emporte (à droite de ||), une tâche rejouée ne
+        // le réécrit pas ; requête paramétrée.
         DB::update('UPDATE acma_liasses_releves SET resultats = jsonb_build_object(?::text, ?::jsonb) || resultats, updated_at = now() WHERE id = ?',
             [(string) $id, json_encode($resultat, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), $liasse->id]);
     }
@@ -264,13 +330,17 @@ final class ReleveSerie
         ])->setPaper('a4', 'portrait')->output();
     }
 
-    /** @param  list<DocumentDelivre>  $documents  fichiers scellés eux-mêmes : la liasse imprime ce que vérifie le QR code */
+    /**
+     * FPDI garde chaque source jusqu'à l'écriture finale : la mémoire croît avec la liasse (184 Mo au plus pour 292
+     * relevés à l'essai du 07/12/2026). La tâche tourne en ligne de commande, sans limite de mémoire en production.
+     *
+     * @param  list<DocumentDelivre>  $documents  fichiers scellés eux-mêmes : la liasse imprime ce que vérifie le QR code
+     */
     private function fusionner(string $garde, array $documents): string
     {
         $fpdi = new Fpdi;
         $this->ajouterPages($fpdi, $garde);
         foreach ($documents as $document) {
-            // Un relevé à la fois : seule la liasse en cours reste en mémoire.
             $this->ajouterPages($fpdi, $this->officiels->contenu($document));
         }
 
@@ -286,6 +356,11 @@ final class ReleveSerie
             $fpdi->AddPage($taille['orientation'], [$taille['width'], $taille['height']]);
             $fpdi->useTemplate($gabarit);
         }
+    }
+
+    private static function cleTri(AcmaInscription $inscription): string
+    {
+        return mb_strtoupper(Str::ascii((string) $inscription->dossier?->nom_complet));
     }
 
     private function autoriser(User $auteur): void

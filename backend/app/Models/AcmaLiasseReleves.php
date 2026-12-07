@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Services\Acma\DocumentsHistoriques;
+use App\Services\Acma\ReleveSerie;
 use App\Support\CandidatureObjectStorage;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Prunable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Storage;
+use RuntimeException;
 
 /**
  * Liasse d'impression des relevés d'une année et d'un niveau (lot 15e, §5.5). Ce n'est pas un document délivré : les
@@ -75,11 +78,11 @@ class AcmaLiasseReleves extends Model
         return $this->expire_at->isPast();
     }
 
-    /** Téléchargeable : prête, non expirée, et par son auteur seul. */
+    /** Téléchargeable : prête, non expirée, par son auteur seul et tant qu'il garde le droit de délivrer les relevés. */
     public function telechargeablePar(?User $user): bool
     {
         return $user !== null && $user->id === $this->auteur_id && $this->statut === self::PRETE
-            && $this->chemin !== null && ! $this->expiree();
+            && $this->chemin !== null && ! $this->expiree() && $user->can(DocumentsHistoriques::PERMISSION);
     }
 
     public function prunable(): Builder
@@ -87,10 +90,15 @@ class AcmaLiasseReleves extends Model
         return static::query()->where('expire_at', '<', now());
     }
 
+    /**
+     * Le fichier part avec la ligne, y compris celui d'un assemblage interrompu (chemin non enregistré). Si le stockage
+     * refuse, la ligne reste et la purge de la nuit suivante réessaie : jamais de fichier de données personnelles orphelin.
+     */
     protected function pruning(): void
     {
-        if ($this->chemin !== null) {
-            Storage::disk(CandidatureObjectStorage::DISK)->delete($this->chemin);
+        $chemins = array_unique(array_filter([$this->chemin, ReleveSerie::DOSSIER.'/'.$this->uuid.'.pdf']));
+        if (! Storage::disk(CandidatureObjectStorage::DISK)->delete($chemins)) {
+            throw new RuntimeException('Liasse '.$this->uuid.' : fichier non supprimé du stockage, la purge réessaiera.');
         }
     }
 }

@@ -23,6 +23,9 @@ final class AssemblerLiasseReleves implements ShouldQueue
 
     public int $timeout = 80;
 
+    /** @var list<int> secondes avant le 2e puis le 3e essai : une panne passagère a le temps de passer */
+    public array $backoff = [10, 30];
+
     public function __construct(public readonly int $liasseId) {}
 
     public function handle(ReleveSerie $serie): void
@@ -36,6 +39,9 @@ final class AssemblerLiasseReleves implements ShouldQueue
 
     public function failed(?Throwable $e): void
     {
+        if ($e !== null) {
+            report($e);
+        }
         app(ReleveSerie::class)->echouer($this->liasseId);
     }
 }

@@ -14,6 +14,7 @@ use Filament\Forms;
 use Filament\Notifications\Notification;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
 
 /**
@@ -25,6 +26,8 @@ final class ReleveSerieActions
     public const CONFIRMER = 'confirmerRelevesAnnee';
 
     public const LIASSES_AFFICHEES = 20;
+
+    private const DUREE_APERCU_SECONDES = 120;
 
     public static function groupe(): ActionGroup
     {
@@ -57,12 +60,15 @@ final class ReleveSerieActions
     /** Aperçu puis lancement : action de la page, ouverte seulement par choisir(). */
     public static function confirmer(): Action
     {
-        // Un seul calcul par requête : le contenu, le libellé et l'état du bouton lisent le même aperçu.
-        $apercus = [];
-        $apercu = function (array $arguments) use (&$apercus): array {
-            $cle = ($arguments['annee'] ?? '').'|'.($arguments['niveau'] ?? '');
+        // Calcul coûteux (quelques secondes pour 300 inscriptions) : gardé deux minutes, de l'ouverture de la fenêtre au
+        // clic sur « Produire », par compte, année et niveau ; le droit est revérifié à chaque lecture.
+        $apercu = function (array $arguments): array {
+            $annee = (string) ($arguments['annee'] ?? '');
+            $niveau = (string) ($arguments['niveau'] ?? '');
+            abort_unless(self::autorise(), 403);
 
-            return $apercus[$cle] ??= app(ReleveSerie::class)->apercu((string) ($arguments['annee'] ?? ''), (string) ($arguments['niveau'] ?? ''), auth()->user());
+            return Cache::remember(self::cleApercu($annee, $niveau), self::DUREE_APERCU_SECONDES,
+                fn (): array => app(ReleveSerie::class)->apercu($annee, $niveau, auth()->user()));
         };
 
         return Action::make(self::CONFIRMER)
@@ -81,6 +87,7 @@ final class ReleveSerieActions
 
                     return;
                 }
+                Cache::forget(self::cleApercu((string) ($arguments['annee'] ?? ''), (string) ($arguments['niveau'] ?? '')));
                 Notification::make()->success()->title('Production lancée')
                     ->body('La liasse se prépare en arrière-plan. Retrouvez-la dans « Relevés d\'une année » → « Mes liasses ».')->send();
             });
@@ -101,6 +108,11 @@ final class ReleveSerieActions
             ->modalSubmitAction(false)
             ->modalCancelActionLabel('Fermer')
             ->modalWidth('3xl');
+    }
+
+    private static function cleApercu(string $annee, string $niveau): string
+    {
+        return 'releves-serie-apercu:'.auth()->id().':'.$annee.':'.$niveau;
     }
 
     private static function autorise(): bool
