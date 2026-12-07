@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Filament\Resources\ArchiveAcmaResource\Pages\ListArchivesAcma;
+use App\Filament\Resources\ArchiveAcmaResource\ReleveSerieActions;
 use App\Jobs\AssemblerLiasseReleves;
 use App\Jobs\ProduireLotReleves;
 use App\Models\AcmaInscription;
@@ -23,6 +25,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Livewire\Livewire;
 use Spatie\Activitylog\Models\Activity;
 use Tests\Support\Acma\TransitAcma;
 
@@ -97,8 +100,7 @@ it('produit une liasse : relevés délivrés et numérotés, refusés avec leur 
         ->and($liasse->nb_delivres)->toBe(DocumentDelivre::query()->where('type', DocumentDelivre::RELEVE_HISTORIQUE)->count())
         ->and(collect($bilan['refuses'])->pluck('motif')->implode(' | '))->toContain('Aucune note')
         ->and(collect($bilan['refuses'])->pluck('matricule')->all())->toContain('90EFP011');
-    $pdf = $this->serie->contenu($liasse, $this->admin);
-    expect($pdf)->toStartWith('%PDF')
+    expect(stream_get_contents($this->serie->flux($liasse, $this->admin)))->toStartWith('%PDF')
         ->and(Activity::query()->where('log_name', Journaux::ARCHIVES)->where('event', 'liasse_releves')->sole()->properties->toArray())
         ->toBe(['annee' => '2025-2026', 'niveau' => 'M1', 'delivres' => $liasse->nb_delivres, 'reutilises' => 0, 'refuses' => $liasse->nb_refuses]);
 });
@@ -172,11 +174,11 @@ it('réserve la liasse à son auteur, tant qu\'elle n\'a pas expiré, puis la pu
     $liasse = ($this->produire)($this->serie->lancer('2024-2025', 'M1', $this->admin));
     $autre = ($this->compte)('admin');
 
-    expect(fn () => $this->serie->contenu($liasse, $autre))->toThrow(AuthorizationException::class)
-        ->and(fn () => $this->serie->contenu($liasse, null))->toThrow(AuthorizationException::class);
+    expect(fn () => $this->serie->flux($liasse, $autre))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->serie->flux($liasse, null))->toThrow(AuthorizationException::class);
 
     $this->travelTo(now()->addDays(AcmaLiasseReleves::DUREE_JOURS)->addMinute());
-    expect(fn () => $this->serie->contenu($liasse->fresh(), $this->admin))->toThrow(AuthorizationException::class);
+    expect(fn () => $this->serie->flux($liasse->fresh(), $this->admin))->toThrow(AuthorizationException::class);
     Storage::disk(CandidatureObjectStorage::DISK)->assertExists($liasse->chemin);
 
     $this->artisan('model:prune', ['--model' => [AcmaLiasseReleves::class]])->assertSuccessful();
@@ -205,4 +207,48 @@ it('réserve l\'aperçu et le lancement au titulaire du droit de délivrer', fun
     }
     expect(AcmaLiasseReleves::query()->count())->toBe(0)
         ->and(fn () => $this->serie->lancer('2019-2020', 'M1', $this->admin))->toThrow(InvalidArgumentException::class, 'Aucune inscription');
+});
+
+it('propose les relevés d\'une année au seul titulaire du droit, avec aperçu puis lancement', function (): void {
+    config()->set('pssfp.filament.require_2fa', false);
+    Bus::fake();
+    ($this->geler)();
+
+    $this->actingAs(($this->compte)('scolarite_responsable'));
+    Livewire::test(ListArchivesAcma::class)->assertActionHidden('relevesAnnee')->assertActionHidden('mesLiasses');
+
+    $this->actingAs($this->admin);
+    Livewire::test(ListArchivesAcma::class)
+        ->assertActionVisible('relevesAnnee')
+        ->callAction('relevesAnnee', data: ['annee' => '2024-2025', 'niveau' => 'M1'])
+        ->assertHasNoActionErrors()
+        ->assertActionMounted(ReleveSerieActions::CONFIRMER)
+        ->assertSee('Relevés possibles')
+        ->callMountedAction()
+        ->assertNotified('Production lancée');
+
+    expect(AcmaLiasseReleves::query()->sole()->only(['annee', 'niveau', 'auteur_id']))
+        ->toBe(['annee' => '2024-2025', 'niveau' => 'M1', 'auteur_id' => $this->admin->id]);
+    Bus::assertChained([ProduireLotReleves::class, AssemblerLiasseReleves::class]);
+});
+
+it('liste les liasses de l\'utilisateur et ne télécharge la liasse que pour son auteur', function (): void {
+    config()->set('pssfp.filament.require_2fa', false);
+    Bus::fake();
+    ($this->geler)();
+    $liasse = ($this->produire)($this->serie->lancer('2024-2025', 'M1', $this->admin));
+
+    $lien = route('filament.admin.archives-acma.liasse', $liasse);
+
+    $this->actingAs($this->admin);
+    Livewire::test(ListArchivesAcma::class)->mountAction('mesLiasses')->assertSee('M1 · 2024-2025')->assertSee('Prête')->assertSee($lien, false);
+    $reponse = $this->get($lien)->assertOk()->assertHeader('Content-Disposition', 'attachment; filename="releves-M1-2024-2025.pdf"');
+    expect($reponse->streamedContent())->toStartWith('%PDF');
+
+    $this->actingAs(($this->compte)('admin'));
+    Livewire::test(ListArchivesAcma::class)->mountAction('mesLiasses')->assertDontSee('M1 · 2024-2025');
+    $this->get($lien)->assertNotFound();
+    $this->actingAs(($this->compte)('scolarite_responsable'))->get($lien)->assertNotFound();
+    auth()->logout();
+    $this->get($lien)->assertRedirect();
 });

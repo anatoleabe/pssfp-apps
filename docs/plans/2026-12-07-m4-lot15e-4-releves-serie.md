@@ -19,6 +19,7 @@ Spec : `docs/specs/module-4-lot15e-releves-acma.md` §5.5 (décisions R4 et R7 d
 5. **Suivi** : table `acma_liasses_releves` (uuid, auteur, année, niveau, statut `en_attente|en_cours|prete|echec`,
    résultats par inscription, nombres, chemin, expiration). L'action « Mes liasses » liste celles de l'utilisateur, avec
    statut et « Télécharger ». Pas de notification en base (#198). Une seule liasse en cours par auteur, année et niveau.
+   Le téléchargement passe par une route du panneau (`TelechargerLiasseController`), en flux : 31,5 Mo pour 292 relevés à l'essai.
 6. **Journal** `archives` : année, niveau, nombres délivrés, réutilisés, refusés ; aucun nom.
 
 ## Étapes

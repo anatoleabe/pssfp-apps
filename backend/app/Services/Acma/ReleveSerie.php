@@ -24,6 +24,7 @@ use Illuminate\Support\Str;
 use InvalidArgumentException;
 use setasign\Fpdi\Fpdi;
 use setasign\Fpdi\PdfParser\StreamReader;
+use Throwable;
 
 /**
  * Relevés d'une année et d'un niveau, en série (lot 15e, §5.5 ; R4, R7). Chaque inscription reçoit son relevé scellé
@@ -200,20 +201,29 @@ final class ReleveSerie
     }
 
     /**
+     * Flux du fichier, pour un envoi par morceaux : une liasse de 300 relevés pèse une trentaine de Mo.
+     *
+     * @return resource
+     *
      * @throws AuthorizationException ni auteur, ni prête, ou expirée
      * @throws InvalidArgumentException fichier illisible
      */
-    public function contenu(AcmaLiasseReleves $liasse, ?User $user): string
+    public function flux(AcmaLiasseReleves $liasse, ?User $user)
     {
         if (! $liasse->telechargeablePar($user)) {
             throw new AuthorizationException('Cette liasse n\'est pas disponible.');
         }
-        $contenu = CandidatureObjectStorage::read((string) $liasse->chemin);
-        if ($contenu === null) {
+        try {
+            $flux = Storage::disk(CandidatureObjectStorage::DISK)->readStream((string) $liasse->chemin);
+        } catch (Throwable $e) {
+            report($e);
+            $flux = null;
+        }
+        if (! is_resource($flux)) {
             throw new InvalidArgumentException('La liasse est momentanément indisponible : réessayez plus tard.');
         }
 
-        return $contenu;
+        return $flux;
     }
 
     /** @return array{r: string, m?: string} */
