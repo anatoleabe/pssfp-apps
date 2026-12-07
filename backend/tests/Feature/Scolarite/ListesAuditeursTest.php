@@ -138,6 +138,8 @@ it('filtre par situation, avec la même logique que la liste des auditeurs', fun
     'soldé' => [CriteresListe::SOLDE, ['ABENA Essai', 'ESSOMBA Essai']],
     'non soldé' => [CriteresListe::NON_SOLDE, ['BEKONO Essai', 'CHOUPO Essai', 'DIBANGO Essai']],
     'en retard' => [CriteresListe::EN_RETARD, ['BEKONO Essai']],
+    // Droits d'inscription réglés, quelle que soit la suite : en retard, à jour ou tout payé.
+    'inscription soldée' => [CriteresListe::INSCRIPTION_SOLDEE, ['ABENA Essai', 'BEKONO Essai', 'DIBANGO Essai', 'ESSOMBA Essai']],
 ]);
 
 it('donne à chaque ligne ses montants et le libellé de sa situation', function (): void {

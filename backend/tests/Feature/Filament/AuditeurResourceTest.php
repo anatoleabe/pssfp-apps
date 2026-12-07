@@ -250,7 +250,10 @@ it('filtre la liste par situation et retrouve un auditeur par son matricule', fu
         ->filterTable('situation', 'a_jour')
         ->assertCanNotSeeTableRecords([$this->fiche, $bruno])
         ->filterTable('situation', 'soldee')
-        ->assertCanNotSeeTableRecords([$this->fiche, $bruno]);
+        ->assertCanNotSeeTableRecords([$this->fiche, $bruno])
+        // Droits d'inscription réglés, quelle que soit la suite (ici : tranche échue).
+        ->filterTable('situation', 'inscription_soldee')
+        ->assertCanSeeTableRecords([$this->fiche])->assertCanNotSeeTableRecords([$bruno]);
 
     $this->livewire(ListAuditeurs::class)
         ->searchTable(mb_strtolower((string) $this->awa->matricule))
