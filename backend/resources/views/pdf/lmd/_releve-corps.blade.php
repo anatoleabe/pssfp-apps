@@ -54,7 +54,7 @@
   <tbody>
     @foreach ($releve['ues'] as $ue)
       <tr>
-        <td>{{ $ue['code'] }}</td>
+        <td style="white-space:nowrap;">{{ $ue['code'] }}</td>
         <td>{{ $ue['intitule'] }}@if ($ue['intitule_en']) <span class="rl-en">({{ $ue['intitule_en'] }})</span>@endif</td>
         <td class="c">{{ $ue['credits'] ?? '—' }}</td>
         <td class="c">{{ $ue['note'] === null ? 'non saisie' : $n($ue['note']) }}</td>

@@ -38,12 +38,23 @@ final class NotesAcmaAuditeur extends Component
     /** Relevé de notes d'une année de cet auditeur (lot 15e) : mêmes droits et préalables que depuis la fiche d'archive. */
     public function releve(string $inscription): ?StreamedResponse
     {
+        return ReleveHistoriqueActions::telecharger($this->cible($inscription));
+    }
+
+    /** Aperçu du même relevé, filigrané, avant sa délivrance. */
+    public function apercu(string $inscription): ?StreamedResponse
+    {
+        return ReleveHistoriqueActions::telechargerApercu($this->cible($inscription));
+    }
+
+    private function cible(string $inscription): AcmaInscription
+    {
         abort_unless((bool) auth()->user()?->can(DocumentsHistoriques::PERMISSION), 403);
         $cible = AcmaInscription::query()->where('uuid', $inscription)
             ->whereHas('dossier', fn ($d) => $d->where('auditeur_id', $this->auditeur->id)->whereNull('retire_de_la_source_at'))->first();
         abort_if($cible === null, 404);
 
-        return ReleveHistoriqueActions::telecharger($cible);
+        return $cible;
     }
 
     public function render(): View

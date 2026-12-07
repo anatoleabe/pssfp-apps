@@ -47,6 +47,7 @@ class ViewArchiveAcma extends ViewRecord
         return [
             ArchiveAcmaActions::ficheAuditeur(),
             ReleveHistoriqueActions::releve(),
+            ReleveHistoriqueActions::apercu(),
             ReinscriptionAncienActions::reinscrire(),
             ReinscriptionAncienActions::reprendreMatricule(),
             ArchiveAcmaActions::arbitrer(),
