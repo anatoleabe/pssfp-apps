@@ -190,6 +190,18 @@ it('charge la liste en un nombre fixe de requêtes, quel que soit l\'effectif', 
     expect($compter())->toBe($avant);
 });
 
+it('retire la colonne « Avance » du PDF pour « droits d\'inscription soldés », et seulement là', function (string $situation, bool $attendue): void {
+    $html = ($this->listes)()->html(ListesAuditeurs::SITUATION_FINANCIERE, ($this->criteres)(['situation' => $situation]));
+
+    expect(str_contains($html, '>Avance</th>'))->toBe($attendue)
+        ->and(str_contains($html, 'Avance : versé au-delà'))->toBe($attendue)
+        ->and($html)->toContain('>Reste</th>');
+})->with([
+    'inscription soldée' => [CriteresListe::INSCRIPTION_SOLDEE, false],
+    'toutes' => [CriteresListe::TOUTES, true],
+    'non soldé' => [CriteresListe::NON_SOLDE, true],
+]);
+
 it('met en page la situation financière avec l\'en-tête du PSSFP, les sous-totaux et le total général', function (): void {
     $html = ($this->listes)()->html(ListesAuditeurs::SITUATION_FINANCIERE, ($this->criteres)());
 
