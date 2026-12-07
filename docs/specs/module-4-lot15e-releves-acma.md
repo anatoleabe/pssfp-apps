@@ -204,7 +204,7 @@ Les « différentes d'ACMA » restent pour l'arbitrage par la transcription à l
 
 ### 5.5 Relevés en série (PR 4)
 
-C'est une action d'en-tête de « Archives ACMA » : « Relevés d'une année ». Elle demande `archives.documents_delivrer`.
+C'est une action d'en-tête de « Archives ACMA » : « Relevés d'une année ». Elle demande le droit de délivrer les relevés (`lmd.releves_profils_delivrer`, comme le relevé à l'unité).
 
 - On choisit l'année et le niveau. Un aperçu donne le nombre de relevés possibles et le nombre de refusés, par motif.
 - La production tourne **dans la file d'attente**, car 300 relevés dépassent la durée d'une requête.
@@ -215,6 +215,7 @@ C'est une action d'en-tête de « Archives ACMA » : « Relevés d'une année »
   - FPDI est installé mais inutilisable sans `setasign/fpdf` : on ajoute cette dépendance (MIT, compagne habituelle de FPDI).
   - On fusionne les fichiers scellés eux-mêmes, pour que la liasse imprime exactement ce que vérifie le QR code.
 - La liasse est rangée dans le stockage privé. Elle n'est pas scellée : ce n'est qu'une liasse d'impression.
+  - Elle se télécharge par une route du panneau (authentification et double facteur), envoyée par morceaux : 292 relevés pèsent 31,5 Mo, trop pour un téléchargement Livewire sous la limite de 128 Mo de PHP-FPM (essai du 07/12/2026).
 - Une petite table `acma_liasses_releves` suit chaque liasse : auteur, année, niveau, statut, nombres de relevés délivrés, réutilisés et refusés, chemin, expiration à 7 jours.
   - L'action « Relevés d'une année » affiche les liasses de l'utilisateur avec leur statut et le bouton « Télécharger ».
   - L'administration n'a pas de notifications en base. Les activer ferait interroger le serveur toutes les 30 s par chaque page, ce que l'on vient d'alléger (#198).

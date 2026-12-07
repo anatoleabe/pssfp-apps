@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\AcmaLiasseReleves;
 use App\Models\DocumentDownload;
 use App\Models\ErreurTechnique;
 use App\Models\SearchLog;
@@ -29,7 +30,8 @@ Schedule::command('library:check-index')
 
 // RGPD (spec V1 §5.1) : recherches purgées à 90 jours, téléchargements à 180 jours.
 // Erreurs techniques (journal de l'administration) : purgées à 90 jours.
-Schedule::command('model:prune', ['--model' => [SearchLog::class, DocumentDownload::class, ErreurTechnique::class]])
+// Liasses de relevés d'archive (lot 15e, §5.5) : purgées, fichier compris, 7 jours après leur création.
+Schedule::command('model:prune', ['--model' => [SearchLog::class, DocumentDownload::class, ErreurTechnique::class, AcmaLiasseReleves::class]])
     ->dailyAt('02:00')
     ->withoutOverlapping();
 

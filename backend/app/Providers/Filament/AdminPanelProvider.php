@@ -13,6 +13,7 @@ use App\Http\Controllers\Admin\ExtraitCompteController;
 use App\Http\Controllers\Admin\ImprimerRecuController;
 use App\Http\Controllers\Admin\OuvrirCompteEcampusController;
 use App\Http\Controllers\Admin\OuvrirEspaceCandidatController;
+use App\Http\Controllers\Admin\TelechargerLiasseController;
 use App\Http\Middleware\ExigerDoubleAuthentification;
 use App\Models\User;
 use Filament\Facades\Filament;
@@ -149,6 +150,8 @@ final class AdminPanelProvider extends PanelProvider
                     ->name('auditeurs.extrait-compte');
                 Route::get('auditeurs/{auditeur}/ecampus', OuvrirCompteEcampusController::class)
                     ->name('auditeurs.ecampus');
+                Route::get('archives-acma/liasses/{liasse}', TelechargerLiasseController::class)
+                    ->whereUuid('liasse')->name('archives-acma.liasse');
             });
     }
 }

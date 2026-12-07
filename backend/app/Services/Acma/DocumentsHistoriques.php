@@ -35,6 +35,9 @@ final class DocumentsHistoriques
 {
     public const PERMISSION = PermissionsLmd::RELEVES_PROFILS;
 
+    /** R6 : motif lisible à l'écran ; la série l'imprime sous une forme neutre (`ReleveSerie::MOTIF_RETENU`). */
+    public const MOTIF_IMPAYE = 'Une échéance des frais de scolarité de cet auditeur est en retard : le relevé est retenu, sauf levée de la restriction depuis sa fiche.';
+
     public function __construct(private readonly SceauDocuments $sceau, private readonly DocumentsOfficiels $officiels) {}
 
     /** Motif d'indisponibilité, ou null si le relevé peut être délivré. */
@@ -253,7 +256,7 @@ final class DocumentsHistoriques
     {
         $inscription = $dossier->auditeur?->inscriptionCourante()->first();
         if ($inscription !== null && ! $this->officiels->enRegle($inscription)) {
-            throw new InvalidArgumentException('Une échéance des frais de scolarité de cet auditeur est en retard : le relevé est retenu, sauf levée de la restriction depuis sa fiche.');
+            throw new InvalidArgumentException(self::MOTIF_IMPAYE);
         }
     }
 

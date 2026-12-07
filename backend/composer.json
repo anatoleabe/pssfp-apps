@@ -25,6 +25,7 @@
         "pragmarx/google2fa-laravel": "^3.0",
         "predis/predis": "^3.4",
         "sentry/sentry-laravel": "^4.25",
+        "setasign/fpdf": "^1.8",
         "setasign/fpdi": "^2.6",
         "simplesoftwareio/simple-qrcode": "^4.2",
         "spatie/laravel-activitylog": "^4.12",
