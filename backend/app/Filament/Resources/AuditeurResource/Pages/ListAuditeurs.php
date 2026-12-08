@@ -10,6 +10,7 @@ use App\Models\BaremeScolarite;
 use App\Models\InscriptionAnnuelle;
 use App\Services\Scolarite\AnneeEnCours;
 use App\Services\Scolarite\CriteresListe;
+use App\Services\Scolarite\LibelleSituation;
 use App\Services\Scolarite\RegistreVersements;
 use App\Services\Scolarite\SituationFinanciereExcel;
 use Closure;
@@ -99,7 +100,7 @@ class ListAuditeurs extends ListRecords
                     $auditeurs = $this->getFilteredSortedTableQuery()->get();
                     activity('scolarite')->causedBy(auth()->user())->event('situation_exportee')
                         ->withProperties(['lignes' => $auditeurs->count()])->log('Situation financière exportée');
-                    $contenu = app(SituationFinanciereExcel::class)->generer($auditeurs, $this->exporteAvecAvance());
+                    $contenu = app(SituationFinanciereExcel::class)->generer($auditeurs, $this->exporteAvecAvance(), $this->exporteParPalier());
 
                     return response()->streamDownload(function () use ($contenu): void {
                         echo $contenu;
@@ -153,10 +154,17 @@ class ListAuditeurs extends ListRecords
         return fn (Builder $query): Builder => $query->whereHas('inscriptions', fn (Builder $i) => $i->where('annee_academique', $annee)->where('niveau', $niveau));
     }
 
-    /** Sous le filtre « Droits d'inscription soldés », l'export se lit sans l'avance du compte (07/12/2026). */
+    /** Sous un filtre par palier (droits d'inscription soldés ou non, 1re ou 2e tranche non soldée), sans l'avance (07/12/2026). */
     public function exporteAvecAvance(): bool
     {
-        return ($this->tableFilters['situation']['value'] ?? null) !== CriteresListe::INSCRIPTION_SOLDEE;
+        return ! $this->exporteParPalier();
+    }
+
+    /** Sous un filtre par palier, l'export ajoute le dû, le payé et le reste de l'inscription et des tranches. */
+    public function exporteParPalier(): bool
+    {
+        // « Inscription non soldée » de la liste correspond à CriteresListe::INSCRIPTION_NON_SOLDEE des listes PDF.
+        return in_array($this->tableFilters['situation']['value'] ?? null, [...CriteresListe::PAR_PALIER, LibelleSituation::NON_SOLDEE], true);
     }
 
     private function descriptionExport(): string
@@ -180,6 +188,6 @@ class ListAuditeurs extends ListRecords
 
         return ($lignes === 1 ? '1 auditeur' : $lignes.' auditeurs').', comme la liste affichée'
             .($criteres === [] ? ' (sans filtre)' : ' : '.implode(' · ', $criteres)).'. '
-            .'Colonnes : '.implode(', ', SituationFinanciereExcel::entetes($this->exporteAvecAvance())).'. Ni téléphone ni e-mail.';
+            .'Colonnes : '.implode(', ', SituationFinanciereExcel::entetes($this->exporteAvecAvance(), $this->exporteParPalier())).'. Ni téléphone ni e-mail.';
     }
 }

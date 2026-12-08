@@ -14,6 +14,8 @@
 
 @if ($tableau['totaux']['effectif'] === 0)
   <p class="vide">Aucun auditeur ne correspond à ces critères.</p>
+@elseif ($par_palier)
+  @include('pdf.scolarite._situation-par-palier')
 @else
   <table class="liste">
     <thead><tr>

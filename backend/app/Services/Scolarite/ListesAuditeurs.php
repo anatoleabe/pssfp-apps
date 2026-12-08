@@ -86,7 +86,7 @@ final class ListesAuditeurs
      * Montants nuls (null) pour un auditeur sans inscription : il compte dans
      * l'effectif, pas dans les sommes.
      *
-     * @return array{groupes: list<array{titre: ?string, lignes: list<array<string, mixed>>, totaux: array<string, int>}>, totaux: array<string, int>}
+     * @return array{groupes: list<array{titre: ?string, lignes: list<array<string, mixed>>, totaux: array<string, int>, totaux_paliers: array<string, array<string, int>>}>, totaux: array<string, int>, totaux_paliers: array<string, array<string, int>>}
      */
     public function tableau(CriteresListe $criteres): array
     {
@@ -101,7 +101,7 @@ final class ListesAuditeurs
             ->sortBy(fn (array $l): string => Str::lower(Str::ascii($l['nom'])).' '.$l['matricule'])
             ->values();
 
-        return ['groupes' => self::grouper($lignes, $criteres->regroupement), 'totaux' => self::totaux($lignes)];
+        return ['groupes' => self::grouper($lignes, $criteres->regroupement), 'totaux' => self::totaux($lignes), 'totaux_paliers' => self::totauxPaliers($lignes)];
     }
 
     /** @return array<int, string> promotions qui ont des auditeurs, la plus récente d'abord */
@@ -141,6 +141,10 @@ final class ListesAuditeurs
             ->when($c->situation !== CriteresListe::TOUTES, fn (Builder $q) => $q->whereHas('inscriptionCourante', fn (Builder $i) => match ($c->situation) {
                 CriteresListe::SOLDE => $i->entierementSoldee(),
                 CriteresListe::INSCRIPTION_SOLDEE => $i->inscriptionSoldee(),
+                // Même logique que « Inscription non soldée » de la liste des auditeurs : année suspendue exclue.
+                CriteresListe::INSCRIPTION_NON_SOLDEE => $i->inscriptionNonSoldee()->whereNull('suspendue_at'),
+                CriteresListe::TRANCHE1_NON_SOLDEE => $i->tranche1NonSoldee(),
+                CriteresListe::TRANCHE2_NON_SOLDEE => $i->tranche2NonSoldee(),
                 // Une année suspendue n'est plus réclamée : hors de la liste des non-soldés.
                 CriteresListe::NON_SOLDE => $i->whereNot(fn (Builder $n) => $n->entierementSoldee())->whereNull('suspendue_at'),
                 default => $i->inscriptionSoldee()->enRetard(),
@@ -169,12 +173,31 @@ final class ListesAuditeurs
             'reste' => $s?->reste,
             'avance' => (int) $a->getAttribute('avance'),
             'situation' => LibelleSituation::libelle($i),
+            'paliers' => self::paliers($s),
         ];
     }
 
     /**
+     * Dû, payé et reste de l'inscription et de chaque tranche, sur l'argent confirmé (comme la situation).
+     *
+     * @return array<string, array{du: int, paye: int, reste: int}>|null
+     */
+    private static function paliers(?SituationFinanciere $s): ?array
+    {
+        if ($s === null) {
+            return null;
+        }
+        $paliers = [];
+        foreach ($s->paliersConfirmes() as $p) {
+            $paliers[$p->cle] = ['du' => $p->du, 'paye' => $p->paye, 'reste' => $p->reste];
+        }
+
+        return $paliers;
+    }
+
+    /**
      * @param  Collection<int, array<string, mixed>>  $lignes
-     * @return list<array{titre: ?string, lignes: list<array<string, mixed>>, totaux: array<string, int>}>
+     * @return list<array{titre: ?string, lignes: list<array<string, mixed>>, totaux: array<string, int>, totaux_paliers: array<string, array<string, int>>}>
      */
     private static function grouper(Collection $lignes, string $regroupement): array
     {
@@ -218,7 +241,7 @@ final class ListesAuditeurs
      */
     private static function groupe(?string $titre, Collection $lignes): array
     {
-        return ['titre' => $titre, 'lignes' => $lignes->values()->all(), 'totaux' => self::totaux($lignes)];
+        return ['titre' => $titre, 'lignes' => $lignes->values()->all(), 'totaux' => self::totaux($lignes), 'totaux_paliers' => self::totauxPaliers($lignes)];
     }
 
     /**
@@ -238,6 +261,21 @@ final class ListesAuditeurs
         ];
     }
 
+    /**
+     * Totaux par palier (listes par palier, 07/12/2026), à part des totaux de l'année.
+     *
+     * @param  Collection<int, array<string, mixed>>  $lignes
+     * @return array<string, array{du: int, paye: int, reste: int}>
+     */
+    private static function totauxPaliers(Collection $lignes): array
+    {
+        return collect([Palier::INSCRIPTION, Palier::TRANCHE1, Palier::TRANCHE2])->mapWithKeys(fn (string $cle): array => [$cle => [
+            'du' => (int) $lignes->sum(fn (array $l): int => $l['paliers'][$cle]['du'] ?? 0),
+            'paye' => (int) $lignes->sum(fn (array $l): int => $l['paliers'][$cle]['paye'] ?? 0),
+            'reste' => (int) $lignes->sum(fn (array $l): int => $l['paliers'][$cle]['reste'] ?? 0),
+        ]])->all();
+    }
+
     /** @param  array<string, mixed>  $tableau */
     private function rendre(string $liste, CriteresListe $criteres, array $tableau, bool $apercu = false): string
     {
@@ -251,7 +289,11 @@ final class ListesAuditeurs
             'logo' => self::logo(),
             'apercu' => $apercu,
             // Demande du 07/12/2026 : la liste des droits d'inscription soldés se lit sans l'avance du compte.
-            'avec_avance' => $criteres->situation !== CriteresListe::INSCRIPTION_SOLDEE,
+            'avec_avance' => ! $criteres->parPalier(),
+            // Listes par palier (07/12/2026) : dû, payé et reste de l'inscription et de chaque tranche.
+            'par_palier' => $criteres->parPalier(),
+            // Regroupés par spécialité, la colonne répéterait le titre du groupe : place gagnée pour les paliers.
+            'avec_specialite' => ! $criteres->parPalier() || $criteres->regroupement !== CriteresListe::PAR_SPECIALITE,
         ])->render();
     }
 
