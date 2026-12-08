@@ -253,7 +253,12 @@ it('filtre la liste par situation et retrouve un auditeur par son matricule', fu
         ->assertCanNotSeeTableRecords([$this->fiche, $bruno])
         // Droits d'inscription réglés, quelle que soit la suite (ici : tranche échue).
         ->filterTable('situation', 'inscription_soldee')
-        ->assertCanSeeTableRecords([$this->fiche])->assertCanNotSeeTableRecords([$bruno]);
+        ->assertCanSeeTableRecords([$this->fiche])->assertCanNotSeeTableRecords([$bruno])
+        // Inscription réglée, 1re tranche à payer ; personne n'a encore réglé la 1re tranche.
+        ->filterTable('situation', 'tranche1_non_soldee')
+        ->assertCanSeeTableRecords([$this->fiche])->assertCanNotSeeTableRecords([$bruno])
+        ->filterTable('situation', 'tranche2_non_soldee')
+        ->assertCanNotSeeTableRecords([$this->fiche, $bruno]);
 
     $this->livewire(ListAuditeurs::class)
         ->searchTable(mb_strtolower((string) $this->awa->matricule))
@@ -309,6 +314,35 @@ it('retire l\'avance de l\'export seulement sous le filtre « droits d\'inscript
         ->and($this->livewire(ListAuditeurs::class)->filterTable('situation', 'soldee')->instance()->exporteAvecAvance())->toBeTrue()
         ->and($this->livewire(ListAuditeurs::class)->filterTable('situation', 'inscription_soldee')->instance()->exporteAvecAvance())->toBeFalse();
 });
+
+it('exporte en fin de colonnes le dû, le payé et le reste de l\'inscription et des tranches', function (): void {
+    Versement::factory()->create(['inscription_annuelle_id' => $this->fiche->inscriptionCourante->id, 'montant' => 685000]);
+    $contenu = app(SituationFinanciereExcel::class)->generer(Auditeur::query()->with(['candidature.campagne', 'inscriptionCourante.bareme'])->get(), avecAvance: false, parPalier: true);
+    $fichier = tempnam(sys_get_temp_dir(), 'sit').'.xlsx';
+    file_put_contents($fichier, $contenu);
+    $lignes = IOFactory::load($fichier)->getActiveSheet()->toArray(null, true, false);
+    unlink($fichier);
+    $awa = collect($lignes)->first(fn (array $l): bool => $l[0] === $this->awa->matricule);
+
+    expect(array_slice($lignes[0], 0, 11))->toBe(array_slice(SituationFinanciereExcel::ENTETES, 0, 11))
+        ->and(array_slice($lignes[0], 12))->toBe(['Inscription dû', 'Inscription payé', 'Inscription reste', '1re tranche dû', '1re tranche payé', '1re tranche reste', '2e tranche dû', '2e tranche payé', '2e tranche reste'])
+        ->and(array_slice($awa, 12))->toBe([185000, 185000, 0, 500000, 500000, 0, 500000, 0, 500000]);
+});
+
+it('exporte par palier et sans l\'avance sous les filtres par palier seulement', function (string $filtre, bool $parPalier): void {
+    $this->actingAs(($this->compte)('service_financier'));
+    $page = $this->livewire(ListAuditeurs::class)->filterTable('situation', $filtre)->instance();
+
+    expect($page->exporteParPalier())->toBe($parPalier)
+        ->and($page->exporteAvecAvance())->toBe(! $parPalier);
+})->with([
+    'inscription non soldée' => ['non_soldee', true],
+    'inscription soldée' => ['inscription_soldee', true],
+    '1re tranche non soldée' => ['tranche1_non_soldee', true],
+    '2e tranche non soldée' => ['tranche2_non_soldee', true],
+    'soldé' => ['soldee', false],
+    'en retard' => ['en_retard', false],
+]);
 
 it('cache l\'export à qui n\'a pas le droit', function (): void {
     $agent = ($this->compte)('service_financier');

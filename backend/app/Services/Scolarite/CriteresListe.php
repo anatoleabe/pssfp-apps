@@ -33,9 +33,24 @@ final readonly class CriteresListe
     /** Droits d'inscription réglés, quelle que soit la suite (en retard, à jour ou tout payé) — demande du 07/12/2026. */
     public const INSCRIPTION_SOLDEE = 'inscription_soldee';
 
+    /** Droits d'inscription (185 000 ou 135 000) pas entièrement payés, année suspendue exclue (07/12/2026). */
+    public const INSCRIPTION_NON_SOLDEE = 'inscription_non_soldee';
+
+    /** Inscription réglée, 1re tranche pas entièrement payée (07/12/2026). */
+    public const TRANCHE1_NON_SOLDEE = 'tranche1_non_soldee';
+
+    /** 1re tranche réglée, 2e tranche pas entièrement payée (07/12/2026). */
+    public const TRANCHE2_NON_SOLDEE = 'tranche2_non_soldee';
+
+    /** Situations lues palier par palier (inscription, 1re et 2e tranche), sans l'avance du compte. */
+    public const PAR_PALIER = [self::INSCRIPTION_NON_SOLDEE, self::INSCRIPTION_SOLDEE, self::TRANCHE1_NON_SOLDEE, self::TRANCHE2_NON_SOLDEE];
+
     public const SITUATIONS = [
         self::TOUTES => 'Toutes',
+        self::INSCRIPTION_NON_SOLDEE => 'Droits d\'inscription non soldés',
         self::INSCRIPTION_SOLDEE => 'Droits d\'inscription soldés',
+        self::TRANCHE1_NON_SOLDEE => '1re tranche non soldée (inscription soldée)',
+        self::TRANCHE2_NON_SOLDEE => '2e tranche non soldée (1re tranche soldée)',
         self::SOLDE => 'Soldé (toute l\'année)',
         self::NON_SOLDE => 'Non soldé (reste à payer)',
         self::EN_RETARD => 'En retard (inscription soldée, tranche échue)',
@@ -127,6 +142,12 @@ final readonly class CriteresListe
         $annee = AnneeEnCours::annee();
 
         return BaremeScolarite::NIVEAUX + ($annee === null ? [] : [self::NON_INSCRITS => 'Non inscrits en '.$annee]);
+    }
+
+    /** Liste lue palier par palier (inscription, 1re et 2e tranche), sans l'avance du compte. */
+    public function parPalier(): bool
+    {
+        return in_array($this->situation, self::PAR_PALIER, true);
     }
 
     /** « 14e promotion (2026-2027) » */

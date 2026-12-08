@@ -6,6 +6,7 @@ namespace App\Services\Scolarite;
 
 use App\Models\Auditeur;
 use Illuminate\Support\Collection;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -22,26 +23,39 @@ final class SituationFinanciereExcel
 
     public const ENTETES = ['Matricule', 'Nom', 'Prénom', 'Promotion', 'Niveau', 'Année', 'Dû', 'Remise', 'Versé', 'Reste', 'Situation', self::AVANCE, 'Dont à confirmer'];
 
+    /** Colonnes ajoutées en fin de feuille sous un filtre par palier (07/12/2026). */
+    private const PALIERS = [Palier::INSCRIPTION => 'Inscription', Palier::TRANCHE1 => '1re tranche', Palier::TRANCHE2 => '2e tranche'];
+
     /** @return list<string> */
-    public static function entetes(bool $avecAvance = true): array
+    public static function entetes(bool $avecAvance = true, bool $parPalier = false): array
     {
-        return $avecAvance ? self::ENTETES : array_values(array_diff(self::ENTETES, [self::AVANCE]));
+        $entetes = $avecAvance ? self::ENTETES : array_values(array_diff(self::ENTETES, [self::AVANCE]));
+        if (! $parPalier) {
+            return $entetes;
+        }
+        foreach (self::PALIERS as $libelle) {
+            array_push($entetes, $libelle.' dû', $libelle.' payé', $libelle.' reste');
+        }
+
+        return $entetes;
     }
 
     /**
-     * Sans l'avance (liste des droits d'inscription soldés, 07/12/2026), « Dont à confirmer » vient en colonne L.
+     * Sans l'avance (listes par palier, 07/12/2026), « Dont à confirmer » vient en colonne L. Par palier, le dû,
+     * le payé (argent confirmé, comme la situation) et le reste de l'inscription et des tranches suivent.
      *
      * @param  Collection<int, Auditeur>  $auditeurs
      */
-    public function generer(Collection $auditeurs, bool $avecAvance = true): string
+    public function generer(Collection $auditeurs, bool $avecAvance = true, bool $parPalier = false): string
     {
-        $entetes = self::entetes($avecAvance);
+        $entetes = self::entetes($avecAvance, $parPalier);
         $derniere = $avecAvance ? 'M' : 'L';
+        $fin = Coordinate::stringFromColumnIndex(count($entetes));
         $classeur = new Spreadsheet;
         $feuille = $classeur->getActiveSheet();
         $feuille->setTitle('Situation');
         $feuille->fromArray($entetes, null, 'A1');
-        $feuille->getStyle('A1:L1')->getFont()->setBold(true);
+        $feuille->getStyle('A1:'.$fin.'1')->getFont()->setBold(true);
         // Une seule requête pour toutes les avances, quel que soit le chargement reçu.
         $avances = ! $avecAvance ? collect() : Auditeur::query()->whereKey($auditeurs->map(fn (Auditeur $a) => $a->getKey())->all())->avecAvance()->pluck('avance', 'id');
 
@@ -62,21 +76,35 @@ final class SituationFinanciereExcel
                 $feuille->setCellValue('J'.$ligne, $s->reste);
                 // Part du versé à confirmer par la scolarité (15/11/2026) : la situation (K) ne la compte pas.
                 $feuille->setCellValue($derniere.$ligne, $s->aConfirmer);
+                if ($parPalier) {
+                    $feuille->fromArray(self::montantsPaliers($s), null, Coordinate::stringFromColumnIndex(Coordinate::columnIndexFromString($derniere) + 1).$ligne, true);
+                }
             }
             if ($avecAvance) {
                 $feuille->setCellValue('L'.$ligne, (int) ($avances[$auditeur->getKey()] ?? 0));
             }
             $ligne++;
         }
-        foreach (range('A', $derniere) as $colonne) {
-            $feuille->getColumnDimension($colonne)->setAutoSize(true);
+        for ($k = 1; $k <= count($entetes); $k++) {
+            $feuille->getColumnDimension(Coordinate::stringFromColumnIndex($k))->setAutoSize(true);
         }
         $feuille->getStyle('G2:J'.max(2, $ligne - 1))->getNumberFormat()->setFormatCode('#,##0');
-        $feuille->getStyle('L2:'.$derniere.max(2, $ligne - 1))->getNumberFormat()->setFormatCode('#,##0');
+        $feuille->getStyle('L2:'.$fin.max(2, $ligne - 1))->getNumberFormat()->setFormatCode('#,##0');
 
         ob_start();
         (new Xlsx($classeur))->save('php://output');
 
         return (string) ob_get_clean();
+    }
+
+    /** @return list<int> dû, payé, reste de l'inscription puis de chaque tranche */
+    private static function montantsPaliers(SituationFinanciere $s): array
+    {
+        $montants = [];
+        foreach ($s->paliersConfirmes() as $palier) {
+            array_push($montants, $palier->du, $palier->paye, $palier->reste);
+        }
+
+        return $montants;
     }
 }

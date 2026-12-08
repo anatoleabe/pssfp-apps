@@ -201,6 +201,24 @@ class InscriptionAnnuelle extends Model
         return $query->whereRaw(self::verse($toutLArgent).' >= '.self::DU_INSCRIPTION);
     }
 
+    /** Inscription réglée, 1re tranche pas entièrement payée (07/12/2026). Année suspendue : reste non réclamé, exclue. */
+    public function scopeTranche1NonSoldee(Builder $query, bool $toutLArgent = false): Builder
+    {
+        $verse = self::verse($toutLArgent);
+
+        return $query->whereNull('inscriptions_annuelles.suspendue_at')->whereRaw($verse.' >= '.self::DU_INSCRIPTION)
+            ->whereRaw($verse.' < '.self::DU_INSCRIPTION.' + '.self::DU_TRANCHE1);
+    }
+
+    /** 1re tranche réglée, 2e tranche pas entièrement payée (07/12/2026). Année suspendue : reste non réclamé, exclue. */
+    public function scopeTranche2NonSoldee(Builder $query, bool $toutLArgent = false): Builder
+    {
+        $verse = self::verse($toutLArgent);
+
+        return $query->whereNull('inscriptions_annuelles.suspendue_at')->whereRaw($verse.' >= '.self::DU_INSCRIPTION.' + '.self::DU_TRANCHE1)
+            ->whereRaw($verse.' < '.self::DU_INSCRIPTION.' + '.self::DU_TRANCHE1.' + '.self::DU_TRANCHE2);
+    }
+
     public function scopeInscriptionNonSoldee(Builder $query, bool $toutLArgent = false): Builder
     {
         return $query->whereRaw(self::verse($toutLArgent).' < '.self::DU_INSCRIPTION);

@@ -140,6 +140,12 @@ it('filtre par situation, avec la même logique que la liste des auditeurs', fun
     'en retard' => [CriteresListe::EN_RETARD, ['BEKONO Essai']],
     // Droits d'inscription réglés, quelle que soit la suite : en retard, à jour ou tout payé.
     'inscription soldée' => [CriteresListe::INSCRIPTION_SOLDEE, ['ABENA Essai', 'BEKONO Essai', 'DIBANGO Essai', 'ESSOMBA Essai']],
+    // Droits d'inscription (185 000 ou 135 000) pas entièrement payés (07/12/2026).
+    'inscription non soldée' => [CriteresListe::INSCRIPTION_NON_SOLDEE, ['CHOUPO Essai']],
+    // Inscription réglée, 1re tranche pas entièrement payée (07/12/2026).
+    '1re tranche non soldée' => [CriteresListe::TRANCHE1_NON_SOLDEE, ['BEKONO Essai']],
+    // 1re tranche réglée, 2e tranche pas entièrement payée (07/12/2026).
+    '2e tranche non soldée' => [CriteresListe::TRANCHE2_NON_SOLDEE, ['DIBANGO Essai']],
 ]);
 
 it('garde dans « droits d\'inscription soldés » une année suspendue dont l\'inscription est réglée', function (): void {
@@ -200,6 +206,43 @@ it('retire la colonne « Avance » du PDF pour « droits d\'inscription soldés 
     'inscription soldée' => [CriteresListe::INSCRIPTION_SOLDEE, false],
     'toutes' => [CriteresListe::TOUTES, true],
     'non soldé' => [CriteresListe::NON_SOLDE, true],
+]);
+
+it('écarte des listes de ce qui reste à payer une année suspendue, dont le reste n\'est plus réclamé', function (string $situation, string $nom): void {
+    InscriptionAnnuelle::query()->whereHas('auditeur.candidature', fn ($c) => $c->where('nom', $nom))->firstOrFail()->forceFill(['suspendue_at' => now()])->save();
+
+    $tableau = ($this->listes)()->tableau(($this->criteres)(['situation' => $situation, 'regroupement' => CriteresListe::SANS_REGROUPEMENT]));
+
+    expect(($this->noms)($tableau))->not->toContain(mb_strtoupper($nom).' Essai');
+})->with([
+    'inscription non soldée' => [CriteresListe::INSCRIPTION_NON_SOLDEE, 'Choupo'],
+    '1re tranche non soldée' => [CriteresListe::TRANCHE1_NON_SOLDEE, 'Bekono'],
+    '2e tranche non soldée' => [CriteresListe::TRANCHE2_NON_SOLDEE, 'Dibango'],
+]);
+
+it('donne à chaque ligne le dû, le payé et le reste de l\'inscription et de chaque tranche, avec leurs totaux', function (): void {
+    $tableau = ($this->listes)()->tableau(($this->criteres)(['situation' => CriteresListe::TRANCHE2_NON_SOLDEE, 'regroupement' => CriteresListe::SANS_REGROUPEMENT]));
+    $dibango = $tableau['groupes'][0]['lignes'][0];
+
+    expect($dibango['paliers'])->toBe([
+        'inscription' => ['du' => 185000, 'paye' => 185000, 'reste' => 0],
+        'tranche1' => ['du' => 500000, 'paye' => 500000, 'reste' => 0],
+        'tranche2' => ['du' => 500000, 'paye' => 0, 'reste' => 500000],
+    ])->and($tableau['totaux_paliers']['tranche2'])->toBe(['du' => 500000, 'paye' => 0, 'reste' => 500000]);
+});
+
+it('détaille l\'inscription et les tranches dans le PDF, sans l\'avance, pour les listes par palier seulement', function (string $situation, bool $parPalier): void {
+    $html = ($this->listes)()->html(ListesAuditeurs::SITUATION_FINANCIERE, ($this->criteres)(['situation' => $situation]));
+
+    expect(str_contains($html, '>Payé</th>'))->toBe($parPalier)
+        ->and(str_contains($html, '>Avance</th>'))->toBe(! $parPalier);
+})->with([
+    'inscription non soldée' => [CriteresListe::INSCRIPTION_NON_SOLDEE, true],
+    'inscription soldée' => [CriteresListe::INSCRIPTION_SOLDEE, true],
+    '1re tranche non soldée' => [CriteresListe::TRANCHE1_NON_SOLDEE, true],
+    '2e tranche non soldée' => [CriteresListe::TRANCHE2_NON_SOLDEE, true],
+    'toutes' => [CriteresListe::TOUTES, false],
+    'en retard' => [CriteresListe::EN_RETARD, false],
 ]);
 
 it('met en page la situation financière avec l\'en-tête du PSSFP, les sous-totaux et le total général', function (): void {

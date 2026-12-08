@@ -126,6 +126,8 @@ class AuditeurResource extends Resource
                         LibelleSituation::NON_SOLDEE => 'Inscription non soldée',
                         // Tous ceux qui ont réglé l'inscription : en retard, à jour ou tout payé (07/12/2026).
                         CriteresListe::INSCRIPTION_SOLDEE => 'Droits d\'inscription soldés',
+                        CriteresListe::TRANCHE1_NON_SOLDEE => CriteresListe::SITUATIONS[CriteresListe::TRANCHE1_NON_SOLDEE],
+                        CriteresListe::TRANCHE2_NON_SOLDEE => CriteresListe::SITUATIONS[CriteresListe::TRANCHE2_NON_SOLDEE],
                         LibelleSituation::EN_RETARD => 'En retard (inscription soldée, tranche échue)',
                         LibelleSituation::A_JOUR => 'À jour',
                         LibelleSituation::SOLDEE => 'Soldé (toute l\'année)',
@@ -141,6 +143,8 @@ class AuditeurResource extends Resource
                             ->whereNot(fn (Builder $q) => $q->enRetard())
                             ->whereNot(fn (Builder $q) => $q->entierementSoldee())),
                         CriteresListe::INSCRIPTION_SOLDEE => $query->whereHas('inscriptionCourante', fn (Builder $i) => $i->inscriptionSoldee()),
+                        CriteresListe::TRANCHE1_NON_SOLDEE => $query->whereHas('inscriptionCourante', fn (Builder $i) => $i->tranche1NonSoldee()),
+                        CriteresListe::TRANCHE2_NON_SOLDEE => $query->whereHas('inscriptionCourante', fn (Builder $i) => $i->tranche2NonSoldee()),
                         LibelleSituation::SOLDEE => $query->whereHas('inscriptionCourante', fn (Builder $i) => $i->entierementSoldee()),
                         LibelleSituation::SUSPENDUE => $query->whereHas('inscriptionCourante', fn (Builder $i) => $i->whereNotNull('suspendue_at')
                             ->whereNot(fn (Builder $q) => $q->entierementSoldee())),
